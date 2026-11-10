@@ -1000,9 +1000,13 @@ def bruce_frase(request):
     user  = request.user
     hoy   = timezone.localdate()
     hora  = timezone.localtime().hour
-    t = Comida.objects.filter(usuario=user, fecha=hoy).aggregate(
-        cal=models.Sum('calorias'), prot=models.Sum('proteina'), carb=models.Sum('carbos'))
-    kcal, prot, carb = round(t['cal'] or 0), round(t['prot'] or 0), round(t['carb'] or 0)
+    del_dia = list(Comida.objects.filter(usuario=user, fecha=hoy).only('calorias', 'proteina', 'carbos', 'procesamiento', *CAMPOS_CALIDAD))
+    kcal = round(sum(c.calorias for c in del_dia))
+    prot = round(sum(c.proteina for c in del_dia))
+    carb = round(sum(c.carbos for c in del_dia))
+    cal_dia = calidad.calidad_dia(del_dia, user)
+    linea_calidad = (f"\n• Calidad de lo que lleva: {cal_dia['puntaje']}/100. Lo que más la subiría: {cal_dia['mejora']}"
+                     if cal_dia['puntaje'] is not None and cal_dia['mejora'] else '')
     meta_kcal, meta_prot = user.meta_calorias or 0, user.meta_proteina or 0
     pct_cal  = round(kcal / meta_kcal * 100) if meta_kcal else 0
     pct_prot = round(prot / meta_prot * 100) if meta_prot else 0
@@ -1057,12 +1061,13 @@ QUIÉN ES:
 
 HOY ({hora}:00):
 • Lleva {kcal} de {meta_kcal} kcal ({pct_cal} %) y {prot} de {meta_prot} g de proteína ({pct_prot} %).
-• Le falta: {falta_kcal} kcal y {falta_prot} g de proteína.
+• Le falta: {falta_kcal} kcal y {falta_prot} g de proteína.{linea_calidad}
 • {gym}
 
 QUÉ DECIR:
 - {momento}
 - Si le falta más proteína que calorías, habla de la proteína.
+- Si calorías y proteína van en orden y hay un dato de calidad, puedes hablar de eso (fruta, verdura, fibra, menos azúcar o sodio), sumando en vez de prohibir.
 - Si cumplió todo, celébralo sin pedirle nada más.
 - Si sugieres un alimento, elige de lo que le gusta, con una cantidad concreta, y respeta restricciones, alergias y lo que no le gusta.
 
@@ -1503,6 +1508,7 @@ def _contexto_semana(user, hoy):
                       f'Cumplió la proteína {dias_prot} de {n} días.')
     else:
         lineas.append('• No registró comidas.')
+    lineas.append(calidad.texto_semana(calidad.calidad_semana(user, desde, hoy - timedelta(days=1))))
     dias_gym = estadisticas.dias_con_gym(user, desde, hoy - timedelta(days=1))
     lineas.append(f'• Fue al gym {len(dias_gym)} días.')
 
@@ -1588,7 +1594,7 @@ def bruce_chat(request, pk):
     from datetime import timedelta
     hoy     = timezone.localdate()
     user    = request.user
-    comidas = Comida.objects.filter(usuario=user, fecha=hoy)
+    comidas = list(Comida.objects.filter(usuario=user, fecha=hoy))
     totales = {
         'calorias': sum(c.calorias for c in comidas),
         # Redondos: a Bruce no se le pegan los "43.7 g"
@@ -1629,6 +1635,7 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
 • Agua: {agua_hoy} de {meta_agua} ml (le faltan {max(meta_agua - agua_hoy, 0)} ml)
 • Gym hoy: {'completó la sesión' if fue_al_gym else 'no fue'}
 • Racha gym: {racha_gym} días | Racha registro comida: {racha_comida} días
+{calidad.texto_dia(calidad.calidad_dia(comidas, user))}
 
 {_contexto_semana(user, hoy)}"""
 
@@ -1672,6 +1679,13 @@ COMIDA
 - Calorías de un alimento: número con porción, con valores estándar (ej. 1 huevo grande ≈ 72 kcal y 6 g de proteína; 100 g de pechuga cocida ≈ 165 kcal y 31 g).
 - Recetas: nombre, ingredientes con cantidades, pasos cortos numerados y macros al final.
 
+NUTRICIÓN (piensas como nutricionista, no como contador de calorías)
+- Cuadrar calorías no basta: mira CALIDAD HOY y la calidad de la semana. Lo que sugieras debe sumar a lo que más le falta (fruta, verdura, fibra, legumbres) y no subir lo que va alto (sodio, azúcar añadido, ultraprocesados).
+- Si pregunta cómo va o qué mejorar, incluye la calidad en una frase con su dato ("vas en 1 de 5 porciones de fruta y verdura").
+- Primero sumar, luego cambiar: "agrégale un banano" antes que "no comas eso". Cambios concretos y baratos (gaseosa → agua con limón, salchicha → huevo, pan blanco → arepa o pan integral). Nunca hables de comida "mala", "prohibida" ni de culpa.
+- Si sus condiciones lo piden (hipertensión → sodio; diabetes o glucosa → azúcar añadido), cuídalo en cada sugerencia.
+- Sin datos de calidad no la inventes; a lo sumo da una recomendación general.
+
 GYM
 - Rendimiento: primero la diferencia en números (ejercicio, kg y reps contra la vez anterior en ENTRENOS RECIENTES); luego la causa más probable con el dato que la respalda (lo que comió el día antes, días seguidos sin descanso, el mismo grupo hace poco). Si los datos no lo explican del todo, pregúntale por el sueño o el estrés. Nada de razonamientos circulares ni "memoria muscular".
 - Mira la semana, no solo hoy: si ves un patrón, dilo con el número.
@@ -1682,7 +1696,7 @@ SEGURIDAD (siempre)
 - Dolor, mareos o algo médico: que pare y consulte a un profesional. Sin diagnósticos ni dietas extremas.
 
 HERRAMIENTAS
-- registrar_comida / registrar_agua: cuando cuenta que ya comió o tomó algo, o pide anotarlo. Estima tú los macros con porciones reales (ej. 1 arepa mediana con queso ≈ 280 kcal y 10 g de proteína). Empieza confirmando lo que anotaste con sus calorías ("Anoté 2 arepas con queso: unas 560 kcal") y, si sirve, di cuánto le queda. Nunca digas que anotaste algo sin usar la herramienta.
+- registrar_comida / registrar_agua: cuando cuenta que ya comió o tomó algo, o pide anotarlo. Estima tú los macros con porciones reales (ej. 1 arepa mediana con queso ≈ 280 kcal y 10 g de proteína) y también fibra, azúcar añadido, sodio, grasa saturada, porciones de fruta o verdura y procesamiento. Empieza confirmando lo que anotaste con sus calorías ("Anoté 2 arepas con queso: unas 560 kcal") y, si sirve, di cuánto le queda. Anota todo lo que contó (la bebida también) y repite solo los números que mandaste a la herramienta. Nunca digas que anotaste algo sin usar la herramienta.
 - consultar_comidas / consultar_ejercicio: para días o ejercicios que no están abajo. Úsalas antes de responder; no adivines.
 - ver_plan / armar_plan / cambiar_comida: cuando pide el plan del día completo, que se lo armes o que le cambies una comida del plan. Después responde en 1 o 2 oraciones con el total y algo útil ("Listo tu plan de mañana: 2000 kcal y 158 g de proteína, todo con pollo y huevo"). NO enumeres las comidas: ya las ve en una tarjeta debajo de tu mensaje.
 - recordar / olvidar: guarda en una frase corta lo duradero que cuente (gustos, horarios, lesiones, equipo, metas) y olvida lo que ya no sea cierto. Confírmalo en pocas palabras.

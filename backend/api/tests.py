@@ -1576,3 +1576,116 @@ class RespuestaCortadaTests(Base):
         with mock.patch('api.views.requests.post', side_effect=[self.resp('length'), self.resp('length')]):
             with self.assertRaises(json.JSONDecodeError):
                 _groq_chat({'model': 'x', 'messages': [], 'max_tokens': 1000, 'response_format': {'type': 'json_object'}})
+
+
+class BruceNutricionistaTests(Base):
+    """Fase 4: el plan, el chat y el resumen semanal usan la calidad, no solo los macros."""
+    comida_ia = PlanDiaTests.comida_ia
+
+    def setUp(self):
+        super().setUp()
+        u = self.user
+        u.meta_calorias, u.meta_proteina, u.meta_carbos, u.meta_grasas = 2000, 150, 200, 60
+        u.save()
+
+    def test_plan_guarda_calidad_validada_y_la_pide_en_el_prompt(self):
+        cena = {**self.comida_ia('cena', 'Lentejas con arroz y ensalada', ['lentejas', 'arroz', 'tomate']),
+                'fibra': 14, 'azucar': -3, 'sodio': 99999, 'frutas_verduras': '1.5', 'procesamiento': 7}
+        Comida.objects.create(usuario=self.user, nombre='desayuno', calorias=500, fecha=HOY,
+                              frutas_verduras=1, fibra=4, sodio=400, azucar=10, procesamiento=1)
+        prompts = []
+        with en(HOY), mock.patch('api.plan.momentos_restantes', return_value=['cena']), \
+                mock.patch('api.plan._pedir_a_la_ia', side_effect=lambda p: prompts.append(p) or {'comidas': [cena]}):
+            r = self.api.post('/api/plan/', {'fecha': HOY.isoformat()}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        c = r.data['plan']['comidas'][0]
+        self.assertEqual((c['fibra'], c['frutas_verduras']), (14, 1.5))
+        self.assertIsNone(c['azucar'])                 # negativo: sin dato, no 0
+        self.assertEqual(c['sodio'], 20000)            # tope
+        self.assertIsNone(c['procesamiento'])          # fuera de 1-3
+        self.assertIsNone(c['grasa_sat'])              # no vino: sin dato
+        self.assertIn('le faltan 4 porciones', prompts[0])   # compensa lo que falta del día
+        self.assertIn('"frutas_verduras"', prompts[0])
+
+    def test_hipertension_baja_el_sodio_del_plan(self):
+        from .plan import _perfil
+        self.user.lesiones = 'Tengo hipertensión controlada'
+        self.user.save()
+        with en(HOY):
+            texto = _perfil(self.user, HOY)['calidad']
+        self.assertIn('1.500 mg', texto)
+        self.assertIn('hipertensión', texto)
+        self.assertEqual(_perfil(self.user)['calidad'], '')   # sin fecha no consulta nada
+
+    def test_registrar_del_plan_copia_la_calidad_y_la_escala_con_la_foto(self):
+        PlanDia.objects.create(usuario=self.user, fecha=HOY, comidas=[
+            {'momento': 'cena', 'nombre': 'Lentejas', 'porcion': '1 plato', 'calorias': 500, 'proteina': 30, 'carbos': 60,
+             'grasas': 15, 'fibra': 12, 'sodio': 800, 'frutas_verduras': 2, 'procesamiento': 1, 'registrada': False},
+            {'momento': 'almuerzo', 'nombre': 'Plan viejo', 'calorias': 500, 'proteina': 30, 'carbos': 60, 'grasas': 15, 'registrada': False},
+        ])
+        with en(HOY):
+            self.api.post('/api/plan/registrar/', {'fecha': HOY.isoformat(), 'indice': 0,
+                          'ajuste': {'calorias': 250, 'proteina': 15, 'carbos': 30, 'grasas': 7.5}}, format='json')
+            self.api.post('/api/plan/registrar/', {'fecha': HOY.isoformat(), 'indice': 1}, format='json')
+        mitad = Comida.objects.get(nombre='Lentejas')
+        self.assertEqual((mitad.fibra, mitad.sodio, mitad.frutas_verduras, mitad.procesamiento), (6, 400, 1, 1))
+        viejo = Comida.objects.get(nombre='Plan viejo')
+        self.assertIsNone(viejo.fibra)                 # planes de antes: sin dato
+
+    def test_chat_registra_calidad_y_devuelve_el_puntaje(self):
+        from . import chat_plan
+        with en(HOY):
+            res, _ = chat_plan.ejecutar(self.user, 'registrar_comida', {
+                'nombre': 'Perro caliente y gaseosa', 'calorias': 700, 'proteina': 18, 'carbos': 90, 'grasas': 30,
+                'fibra': 2, 'azucar': 40, 'sodio': 1600, 'grasa_sat': 11, 'frutas_verduras': 0, 'procesamiento': 3})
+            sin, _ = chat_plan.ejecutar(self.user, 'registrar_comida', {
+                'nombre': 'banano', 'calorias': 100, 'proteina': 1, 'carbos': 25, 'grasas': 0, 'procesamiento': 'x'})
+        c = Comida.objects.get(nombre='Perro caliente y gaseosa')
+        self.assertEqual((c.azucar, c.procesamiento), (40, 3))
+        self.assertLess(res['lleva_hoy']['calidad'], 50)
+        self.assertTrue(res['lleva_hoy']['consejo_calidad'])
+        b = Comida.objects.get(nombre='banano')
+        self.assertIsNone(b.procesamiento)
+        self.assertIsNone(b.fibra)
+        self.assertEqual(sin['lleva_hoy']['calorias'], 800)
+
+    def test_contexto_del_chat_trae_calidad_de_hoy_y_de_la_semana(self):
+        from .calidad import calidad_dia, texto_dia
+        from .views import _contexto_semana
+        for d in (1, 2, 3):
+            Comida.objects.create(usuario=self.user, nombre='x', calorias=1800, fecha=HOY - timedelta(days=d),
+                                  frutas_verduras=0.5, fibra=8, azucar=20, sodio=1500, grasa_sat=15, procesamiento=2)
+        Comida.objects.create(usuario=self.user, nombre='y', calorias=600, fecha=HOY, frutas_verduras=1, sodio=2600)
+        with en(HOY):
+            semana = _contexto_semana(self.user, HOY)
+        self.assertIn('Calidad de la semana:', semana)
+        self.assertIn('3 días con datos', semana)
+        self.assertIn('Lo más flojo: frutas y verduras (0.5 porc. por día)', semana)
+        hoy = texto_dia(calidad_dia(list(Comida.objects.filter(fecha=HOY)), self.user))
+        self.assertIn('sodio 2.600 mg (máx. 2.000)', hoy)
+        self.assertIn('frutas y verduras 1 de 5 porc.', hoy)
+        self.assertIn('sin datos', texto_dia(calidad_dia([Comida(calorias=500)], self.user)))
+
+    def test_consultar_comidas_trae_el_puntaje_por_dia(self):
+        from . import chat_plan
+        Comida.objects.create(usuario=self.user, nombre='ensalada', calorias=600, fecha=HOY - timedelta(days=1),
+                              frutas_verduras=3, fibra=10, azucar=0, sodio=300, grasa_sat=2, procesamiento=1)
+        Comida.objects.create(usuario=self.user, nombre='vieja', calorias=600, fecha=HOY - timedelta(days=2))
+        with en(HOY):
+            res, _ = chat_plan.ejecutar(self.user, 'consultar_comidas', {'desde': str(HOY - timedelta(days=2)), 'hasta': str(HOY)})
+        dias = {d['fecha']: d for d in res['dias']}
+        self.assertGreaterEqual(dias[str(HOY - timedelta(days=1))]['calidad'], 85)
+        self.assertNotIn('calidad', dias[str(HOY - timedelta(days=2))])
+        self.assertIn('1 días con datos', res['calidad_periodo'])
+
+    def test_resumen_del_domingo_habla_de_la_calidad(self):
+        from datetime import datetime
+        from .notificaciones import pendientes
+        domingo = HOY + timedelta(days=5)
+        for d in range(3):
+            Comida.objects.create(usuario=self.user, nombre='x', calorias=2000, fecha=domingo - timedelta(days=d),
+                                  frutas_verduras=0, fibra=10, azucar=15, sodio=1800, grasa_sat=12, procesamiento=3)
+        ahora = timezone.make_aware(datetime(domingo.year, domingo.month, domingo.day, 19, 5))
+        resumen = next(p for p in pendientes(self.user, ahora) if p[0] == 'resumen')
+        self.assertIn('Calidad de la semana', resumen[3])
+        self.assertIn('frutas y verduras', resumen[3])

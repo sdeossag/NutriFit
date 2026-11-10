@@ -31,7 +31,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 
-from . import estadisticas
+from . import calidad, estadisticas
 from .models import (
     Comida, NotificacionEnviada, PesoCorporal, PlanDia, PushSubscription, RegistroAgua, RutinaDia, SesionGym,
 )
@@ -354,7 +354,13 @@ def pendientes(user, ahora):
         cambio_peso = f"{pesos[-1] - pesos[0]:+.1f} kg" if len(pesos) >= 2 else 'sin pesajes suficientes'
         titulo = 'Tu semana con Bruce'
         situacion = (f"Resumen de la semana: gym {dias_gym} de {planeados} días planeados; registró comida {len(totales)} de 7 días; "
-                     f"cumplió la proteína {prot_ok} de 7 días; peso {cambio_peso}. Resalta lo mejor y lo que más debe mejorar.")
+                     f"cumplió la proteína {prot_ok} de 7 días; peso {cambio_peso}.")
+        sem = calidad.calidad_semana(user, desde, hoy)
+        if sem['dias_con_dato']:
+            situacion += ' ' + calidad.texto_semana(sem).lstrip('• ')
+            if sem['flojo']:
+                situacion += f" Propón una idea concreta y fácil para la próxima semana en {sem['flojo']['nombre'].lower()}."
+        situacion += ' Resalta lo mejor y lo que más debe mejorar.'
         respaldo = f"Gym {dias_gym} de {planeados} días y proteína cumplida {prot_ok} de 7. Toca para ver en qué mejorar la próxima."
         from .gasto_real import texto_ajuste, ultimo_ajuste
         ajuste = ultimo_ajuste(user, dias=0)
