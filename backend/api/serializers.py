@@ -6,7 +6,10 @@ from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
-from .models import Comida, SesionGym, EjercicioLog, PesoCorporal, AlimentoAlacena, IngredientePlato, MensajeChat, SesionChat
+from .models import (
+    CAMPOS_CALIDAD, Comida, SesionGym, EjercicioLog, PesoCorporal, AlimentoAlacena, IngredientePlato,
+    MensajeChat, SesionChat,
+)
 
 User = get_user_model()
 
@@ -265,7 +268,8 @@ class IngredienteEntradaSerializer(serializers.Serializer):
     porciones = serializers.FloatField(min_value=0.1, max_value=20)
 
 
-MACROS_ALACENA = ('calorias', 'proteina', 'carbos', 'grasas')
+# Todo lo que en un plato se calcula con los ingredientes
+MACROS_ALACENA = ('calorias', 'proteina', 'carbos', 'grasas', *CAMPOS_CALIDAD, 'procesamiento')
 
 
 class AlimentoAlacenaSerializer(serializers.ModelSerializer):

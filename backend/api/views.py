@@ -22,12 +22,12 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import chat_plan, estadisticas
+from . import calidad, chat_plan, estadisticas
 from .rutinas import foto_rutina
 from .models import (
     Comida, SesionGym, EjercicioLog, PesoCorporal, AlimentoAlacena,
     MensajeChat, SesionChat, Rutina, RutinaDia, EjercicioPersonalizado,
-    RegistroAgua, UID_EJERCICIO, MemoriaBruce,
+    RegistroAgua, UID_EJERCICIO, MemoriaBruce, CAMPOS_CALIDAD,
 )
 from .serializers import (
     ComidaSerializer, SesionGymSerializer,
@@ -584,7 +584,7 @@ def resumen_hoy(request):
     from datetime import timedelta
     hoy     = timezone.localdate()
     user    = request.user
-    comidas = Comida.objects.filter(usuario=user, fecha=hoy)
+    comidas = list(Comida.objects.filter(usuario=user, fecha=hoy))
 
     totales = {
         'calorias': sum(c.calorias for c in comidas),
@@ -619,6 +619,7 @@ def resumen_hoy(request):
         'racha_comida': racha_comida,
         'es_dia_descanso': hoy.weekday() in descanso,
         'objetivo':     getattr(user, 'objetivo', 'mantener'),
+        'calidad':      calidad.calidad_dia(comidas, user),
     })
 
 
@@ -928,6 +929,9 @@ def alacena_usar(request, pk):
         carbos      = round(alimento.carbos   * porciones, 1),
         grasas      = round(alimento.grasas   * porciones, 1),
         fecha       = fecha,
+        procesamiento = alimento.procesamiento,
+        **{c: None if getattr(alimento, c) is None else round(getattr(alimento, c) * porciones, 1)
+           for c in CAMPOS_CALIDAD},
     )
 
     alimento.veces_usado += 1
@@ -1158,6 +1162,7 @@ def _sumar_alimentos(data):
 
     confianza = data.get('confianza') if data.get('confianza') in ('alta', 'media', 'baja') else 'media'
     return {
+        **calidad.sumar_nutrientes(alimentos),
         'es_comida':   True,
         'nombre':      data.get('nombre') or alimentos[0].get('nombre', 'Comida'),
         'calorias':    calorias,
@@ -1166,8 +1171,8 @@ def _sumar_alimentos(data):
         'grasas':      grasas,
         'confianza':   confianza,
         'descripcion': data.get('descripcion') or data.get('observacion', ''),
-        'fuente':      data.get('fuente', 'estimacion'),
-        'alimentos':   alimentos,
+        'fuente':      'estimacion',
+        'alimentos':   [calidad.limpiar_alimento(a) for a in alimentos[:20]],
     }
 
 
@@ -1177,11 +1182,20 @@ _FORMATO_ANALISIS = """Responde únicamente con un objeto JSON con esta forma:
   "es_comida": true,
   "nombre": "nombre corto en español de Colombia",
   "alimentos": [
-    {"nombre": "...", "cantidad": "unidades o porción", "gramos": 0, "calorias": 0, "proteina": 0.0, "carbos": 0.0, "grasas": 0.0}
+    {"nombre": "...", "cantidad": "unidades o porción", "gramos": 0, "calorias": 0, "proteina": 0.0, "carbos": 0.0, "grasas": 0.0,
+     "fibra": 0.0, "azucar": 0.0, "sodio": 0, "grasa_sat": 0.0, "frutas_verduras": 0.0, "procesamiento": 1}
   ],
   "confianza": "alta | media | baja",
   "descripcion": "la porción en palabras, con los gramos aproximados"
 }
+
+Por cada alimento, además de los macros:
+- fibra: gramos de fibra.
+- azucar: gramos de azúcar AÑADIDO (el de gaseosas, jugos endulzados, dulces, salsas, panadería). El azúcar natural de la fruta entera o de la leche sola NO cuenta: una fruta tiene 0.
+- sodio: miligramos de sodio, contando la sal típica de la preparación colombiana (embutidos, quesos, salsas y paquetes llevan mucho).
+- grasa_sat: gramos de grasa saturada.
+- frutas_verduras: porciones de fruta o verdura (1 porción ≈ 80 g). Papa, yuca, plátano y arepa NO cuentan; fríjoles o lentejas cuentan máximo 1. Jugo colado máximo 1.
+- procesamiento: 1 = natural o poco procesado (fruta, verdura, huevo, carne, arroz, preparación casera); 2 = procesado (pan de panadería, queso, conservas, carne curada artesanal); 3 = ultraprocesado (gaseosa, paquetes, galletas, embutidos, nuggets, cereales azucarados, salsas industriales, comida rápida).
 
 Confianza: "alta" si se reconoce sin duda; "media" si se reconoce pero la preparación, los ingredientes o la porción son inciertos; "baja" si la foto es borrosa, oscura o ambigua."""
 
@@ -1312,9 +1326,16 @@ Responde ÚNICAMENTE con JSON válido:
   "proteina": 00.0,
   "carbos": 00.0,
   "grasas": 00.0,
+  "fibra": 0.0,
+  "azucar": 0.0,
+  "sodio": 0,
+  "grasa_sat": 0.0,
+  "procesamiento": 3,
+  "sellos": [],
   "confianza": "alta|media|baja",
   "fuente": "estimacion"
-}}"""
+}}
+azucar = gramos de azúcar añadido; sodio en mg; procesamiento 1 natural, 2 procesado, 3 ultraprocesado."""
     else:
         prompt = """Analiza esta etiqueta nutricional con precisión.
 
@@ -1324,6 +1345,9 @@ PASOS:
 3. Extrae los valores POR ESA PORCIÓN (no por 100g).
 4. Si la etiqueta está en inglés: Calories→calorías, Total Fat→grasas, Total Carbohydrate→carbos, Protein→proteína.
 5. Si hay azúcar y fibra pero no carbos totales, suma azúcar + fibra + almidón para estimar carbos.
+6. Lee también fibra, grasa saturada y sodio (en mg). Para azucar usa "azúcares añadidos" si la etiqueta los trae; si solo trae "azúcares totales", usa ese valor.
+7. Si el empaque tiene sellos negros de advertencia ("EXCESO EN" o "ALTO EN"), ponlos en "sellos" con estas claves: "azucares", "sodio", "grasas_saturadas", "grasas_trans", "edulcorantes".
+8. procesamiento: 1 si es un alimento simple sin aditivos (arroz, avena, fríjoles, leche); 2 si es procesado con pocos ingredientes (queso, atún en lata, pan simple); 3 si es ultraprocesado (lista larga de ingredientes con aditivos, saborizantes o edulcorantes, o tiene sellos).
 
 Responde ÚNICAMENTE con JSON válido:
 {
@@ -1333,9 +1357,17 @@ Responde ÚNICAMENTE con JSON válido:
   "proteina": 00.0,
   "carbos": 00.0,
   "grasas": 00.0,
+  "fibra": 0.0,
+  "azucar": 0.0,
+  "sodio": 0,
+  "grasa_sat": 0.0,
+  "procesamiento": 3,
+  "sellos": [],
   "confianza": "alta|media|baja",
   "fuente": "etiqueta"
 }
+
+Si un dato no aparece en la etiqueta, usa null en ese campo (no lo inventes).
 
 Usa confianza "baja" si la etiqueta está muy borrosa o incompleta. Nunca uses 0 en todos los campos si puedes leer aunque sea parcialmente."""
 
@@ -1350,15 +1382,15 @@ Usa confianza "baja" si la etiqueta está muy borrosa o incompleta. Nunca uses 0
     payload = {
         'model':            modelo,
         'messages':         messages,
-        'max_tokens':       700,
+        'max_tokens':       900,
         'temperature':      0.1,
         'reasoning_effort': 'none',
     }
 
     try:
         contenido = _groq_chat(payload, timeout=30)
-        data = _extraer_json(contenido)
-        return Response(data)
+        # Lo que dice el modelo no se pasa tal cual: se valida y se acota
+        return Response(calidad.limpiar_etiqueta(_extraer_json(contenido), 'estimacion' if correccion else 'etiqueta'))
     except requests.RequestException as e:
         return _respuesta_error_groq(e, 'Bruce está leyendo muchas etiquetas.')
     except json.JSONDecodeError:
