@@ -16,8 +16,8 @@ from django.utils import timezone
 from . import plan as plan_mod
 from django.db.models import Sum
 
-from . import estadisticas
-from .models import Comida, EjercicioLog, MemoriaBruce, PlanDia, RegistroAgua
+from . import calidad, estadisticas
+from .models import CAMPOS_CALIDAD, Comida, EjercicioLog, MemoriaBruce, PlanDia, RegistroAgua
 
 logger = logging.getLogger(__name__)
 
@@ -50,14 +50,22 @@ HERRAMIENTAS = [
     }},
     {'type': 'function', 'function': {
         'name': 'registrar_comida',
-        'description': ('Anota en su diario de hoy algo que YA comió, cuando lo cuenta o pide anotarlo. Estima tú los macros de la '
-                        'porción que describió. No registres lo que solo piensa comer.'),
+        'description': ('Anota en su diario de hoy algo que YA comió, cuando lo cuenta o pide anotarlo. Estima tú los macros y la '
+                        'calidad de la porción que describió, incluida la bebida: todo lo que contó, no solo el plato. '
+                        'Referencias: perro caliente ≈ 300 kcal y 900 mg de sodio; gaseosa de 400 ml ≈ 170 kcal y 42 g de '
+                        'azúcar añadido. No registres lo que solo piensa comer.'),
         'parameters': {'type': 'object', 'properties': {
             'nombre': {'type': 'string', 'description': 'Lo que comió con la porción, ej. "2 arepas con queso".'},
             'calorias': {'type': 'integer'},
             'proteina': {'type': 'number', 'description': 'gramos'},
             'carbos': {'type': 'number', 'description': 'gramos'},
             'grasas': {'type': 'number', 'description': 'gramos'},
+            'fibra': {'type': 'number', 'description': 'gramos'},
+            'azucar': {'type': 'number', 'description': 'gramos de azúcar AÑADIDO (panela, azúcar, miel, gaseosa); la de fruta o leche no cuenta'},
+            'sodio': {'type': 'number', 'description': 'miligramos, contando la sal de la preparación'},
+            'grasa_sat': {'type': 'number', 'description': 'gramos de grasa saturada'},
+            'frutas_verduras': {'type': 'number', 'description': 'porciones de fruta o verdura de 80 g (0 si no tiene)'},
+            'procesamiento': {'type': 'integer', 'enum': [1, 2, 3], 'description': '1 natural o casero, 2 procesado (pan, queso), 3 ultraprocesado (embutidos, gaseosa, paquetes)'},
         }, 'required': ['nombre', 'calorias', 'proteina', 'carbos', 'grasas']},
     }},
     {'type': 'function', 'function': {
@@ -109,8 +117,13 @@ def _fecha(dia):
 
 
 def _resumen_comida(c):
-    return {'momento': c['momento'], 'nombre': c['nombre'], 'calorias': c['calorias'],
-            'proteina': c['proteina'], 'registrada': bool(c.get('registrada'))}
+    resumen = {'momento': c['momento'], 'nombre': c['nombre'], 'calorias': c['calorias'],
+               'proteina': c['proteina'], 'registrada': bool(c.get('registrada'))}
+    # Para que Bruce hable de la calidad del plan sin inventarla (planes viejos no la traen)
+    for k in ('frutas_verduras', 'fibra'):
+        if c.get(k) is not None:
+            resumen[k] = c[k]
+    return resumen
 
 
 def ejecutar(user, nombre, args):
@@ -175,9 +188,15 @@ def _registrar_comida(user, args):
     if not nombre or kcal is None or None in macros.values():
         return {'error': 'Faltan datos o los macros no tienen sentido; pregúntale la porción.'}, None
     c = Comida.objects.create(usuario=user, nombre=nombre, calorias=round(kcal), fecha=timezone.localdate(),
-                              **{k: round(v, 1) for k, v in macros.items()})
-    totales = Comida.objects.filter(usuario=user, fecha=c.fecha).aggregate(cal=Sum('calorias'), prot=Sum('proteina'))
-    return {'ok': True, 'lleva_hoy': {'calorias': totales['cal'], 'proteina': round(totales['prot'] or 0)}}, {
+                              **{k: round(v, 1) for k, v in macros.items()}, **calidad.limpiar_calidad(args))
+    del_dia = list(Comida.objects.filter(usuario=user, fecha=c.fecha).only('calorias', 'proteina', 'procesamiento', *CAMPOS_CALIDAD))
+    cal_dia = calidad.calidad_dia(del_dia, user)
+    lleva = {'calorias': sum(x.calorias for x in del_dia), 'proteina': round(sum(x.proteina for x in del_dia))}
+    if cal_dia['puntaje'] is not None:
+        lleva['calidad'] = cal_dia['puntaje']
+        if cal_dia['mejora']:
+            lleva['consejo_calidad'] = cal_dia['mejora']
+    return {'ok': True, 'lleva_hoy': lleva}, {
         'tipo': 'comida_registrada', 'id': c.id, 'nombre': c.nombre, 'calorias': c.calorias, 'proteina': c.proteina,
     }
 
@@ -228,13 +247,23 @@ def _consultar_comidas(user, args):
     platos = {}
     for fecha, nombre in Comida.objects.filter(usuario=user, fecha__range=[desde, hasta]).values_list('fecha', 'nombre'):
         platos.setdefault(fecha, []).append(nombre)
+    sem = calidad.calidad_semana(user, desde, hasta)
     dias, d = [], desde
     while d <= hasta:
         t = totales.get(d)
-        dias.append({'fecha': d.isoformat(), 'calorias': t['calorias'], 'proteina': round(t['proteina']), 'comio': platos.get(d, [])[:8]}
-                    if t else {'fecha': d.isoformat(), 'registro': 'sin comida registrada (no anotó, no es que comiera 0)'})
+        if t:
+            dia = {'fecha': d.isoformat(), 'calorias': t['calorias'], 'proteina': round(t['proteina']), 'comio': platos.get(d, [])[:8]}
+            cal = sem['dias'].get(d)
+            if cal and cal['puntaje'] is not None:
+                dia['calidad'] = cal['puntaje']
+            dias.append(dia)
+        else:
+            dias.append({'fecha': d.isoformat(), 'registro': 'sin comida registrada (no anotó, no es que comiera 0)'})
         d += timedelta(days=1)
-    return {'dias': dias}, None
+    res = {'dias': dias}
+    if sem['dias_con_dato']:
+        res['calidad_periodo'] = calidad.texto_semana(sem).lstrip('• ')
+    return res, None
 
 
 HERRAMIENTAS_SIMPLES = {

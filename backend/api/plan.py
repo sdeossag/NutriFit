@@ -25,8 +25,8 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from . import estadisticas
-from .models import AlimentoAlacena, Comida, PlanDia
+from . import calidad, estadisticas
+from .models import CAMPOS_CALIDAD, AlimentoAlacena, Comida, PlanDia
 
 MAX_GENERACIONES_DIA = 15
 
@@ -142,7 +142,13 @@ def objetivos_por_momento(restante, momentos, metas=None):
     return objetivos
 
 
-def _perfil(user):
+def _calidad_pendiente(user, fecha):
+    """Lo que le falta al día en calidad (fruta, fibra, sodio, azúcar) y sus condiciones."""
+    comidas = list(Comida.objects.filter(usuario=user, fecha=fecha).only('calorias', 'procesamiento', *CAMPOS_CALIDAD))         if fecha == timezone.localdate() else []
+    return calidad.pendiente_plan(calidad.calidad_dia(comidas, user), calidad.metas_calidad(user))
+
+
+def _perfil(user, fecha=None):
     alacena = list(AlimentoAlacena.objects.filter(usuario=user).values_list('nombre', flat=True)[:25])
     recientes = list(
         Comida.objects.filter(usuario=user, fecha__gte=timezone.localdate() - timedelta(days=3))
@@ -156,6 +162,8 @@ def _perfil(user):
         'objetivo':      {'perder': 'perder grasa', 'ganar': 'ganar músculo'}.get(user.objetivo, 'mantener peso'),
         'alacena':       alacena,
         'recientes':     recientes,
+        # Solo al generar: la verificación de restricciones no lo necesita
+        'calidad':       _calidad_pendiente(user, fecha) if fecha else '',
     }
 
 
@@ -237,6 +245,8 @@ def limpiar_comida(c, momento):
         'proteina':     prot,
         'carbos':       carb,
         'grasas':       gras,
+        # Calidad de la comida completa (vacío = la IA no lo dio, nunca 0 inventado)
+        **calidad.limpiar_calidad(c),
         'registrada':   False,
     }
 
@@ -273,6 +283,9 @@ Persona:
 - Tiene en su alacena: {', '.join(perfil['alacena']) or 'no registrado'}
 - Comió en los últimos días (varía): {', '.join(perfil['recientes']) or 'sin registros'}
 
+Calidad del día (además de los macros):
+{perfil.get('calidad') or '- Frutas y verduras: 5 porciones en el día. Fibra: unos 28 g. Sodio: máx. 2.000 mg. Azúcar añadido: lo mínimo.'}
+
 Comidas a proponer y su objetivo nutricional:
 {lineas}
 {extra}
@@ -281,10 +294,12 @@ Reglas:
 - Cantidades concretas en gramos o unidades para cada ingrediente.
 - Para cada ingrediente calcula sus macros según esa cantidad con valores estándar (USDA o tabla del ICBF). No ajustes los números para que den el objetivo: ajusta las cantidades.
 - Cada comida debe acercarse a su objetivo (±10%), sobre todo en proteína.
+- Comida nutritiva, como la armaría un nutricionista: cada comida principal con al menos 1 porción de fruta o verdura (o legumbres si no come vegetales); prefiere integrales, legumbres, avena, huevo, pollo, pescado y frutas enteras. Evita embutidos, gaseosas, jugos de caja, paquetes y fritos; si usas algo procesado, que sea poco.
 - Máximo 5 pasos de preparación, cortos.
+- Por cada comida, además, su calidad total: "fibra" (g), "azucar" (g de azúcar AÑADIDO: panela, azúcar, miel, salsas dulces; la de frutas y leche no cuenta), "sodio" (mg, contando la sal de la preparación: un plato casero con sal ronda 600-900 mg), "grasa_sat" (g), "frutas_verduras" (porciones de 80 g) y "procesamiento" (1 natural o casero, 2 procesado como pan o queso, 3 ultraprocesado como embutidos o paquetes).
 
-Responde solo con JSON:
-{{"comidas": [{{"momento": "almuerzo", "nombre": "...", "porcion": "cómo se sirve", "ingredientes": [{{"nombre": "...", "cantidad": "150 g", "calorias": 0, "proteina": 0, "carbos": 0, "grasas": 0}}], "preparacion": ["..."], "minutos": 15}}],
+Responde solo con JSON compacto:
+{{"comidas": [{{"momento": "almuerzo", "nombre": "...", "porcion": "cómo se sirve", "ingredientes": [{{"nombre": "...", "cantidad": "150 g", "calorias": 0, "proteina": 0, "carbos": 0, "grasas": 0}}], "preparacion": ["..."], "minutos": 15, "fibra": 0, "azucar": 0, "sodio": 0, "grasa_sat": 0, "frutas_verduras": 0, "procesamiento": 1}}],
  "consejo": "una frase de Bruce (directo, colombiano, sin emojis) con algo concreto de este plan, por ejemplo qué comida carga la proteína o qué preparar desde antes. Sin cifras exactas y nada de frases motivacionales genéricas."}}"""
 
 
@@ -322,7 +337,7 @@ def _prompt_ajuste(perfil, comidas, objetivos):
     return f"""Estas comidas quedaron cortas frente a su objetivo:
 {faltas}
 
-Ajústalas: sube cantidades o agrega una fuente de proteína que encaje (respetando restricciones: {', '.join(perfil['restricciones']) or 'ninguna'}; ALERGIAS, jamás: {', '.join(perfil['alergias']) or 'ninguna'}; nunca uses: {', '.join(perfil['no_gustan']) or 'nada'}). Mantén la idea de cada plato. Recalcula los macros de cada ingrediente con su nueva cantidad (USDA o ICBF).
+Ajústalas: sube cantidades o agrega una fuente de proteína que encaje, sin embutidos ni paquetes (respetando restricciones: {', '.join(perfil['restricciones']) or 'ninguna'}; ALERGIAS, jamás: {', '.join(perfil['alergias']) or 'ninguna'}; nunca uses: {', '.join(perfil['no_gustan']) or 'nada'}). Mantén la idea de cada plato. Recalcula los macros de cada ingrediente con su nueva cantidad (USDA o ICBF) y la calidad total de la comida (fibra, azucar, sodio, grasa_sat, frutas_verduras, procesamiento).
 
 Comidas actuales:
 {actuales}
@@ -434,7 +449,7 @@ def armar_plan(user, fecha, existente=None, pedido=None):
         raise ErrorPlan('Por hoy ya cumpliste tus comidas. Puedes planear mañana.')
 
     objetivos = objetivos_por_momento(restante, momentos, {'calorias': user.meta_calorias})
-    comidas, consejo = generar_comidas(_perfil(user), objetivos, pedido=pedido)
+    comidas, consejo = generar_comidas(_perfil(user, fecha), objetivos, pedido=pedido)
     if not comidas:
         raise ErrorPlan('Bruce no encontró opciones que respeten tus restricciones. Intenta de nuevo.', status.HTTP_502_BAD_GATEWAY)
 
@@ -466,7 +481,7 @@ def cambiar_comida(user, plan_dia, i, pedido=None):
         raise ErrorPlan('Ya pediste muchos cambios para este día. Mañana hay más.', status.HTTP_429_TOO_MANY_REQUESTS)
 
     objetivo = {actual['momento']: {k: round(actual[k]) for k in ('calorias', 'proteina', 'carbos', 'grasas')}}
-    nuevas, _ = generar_comidas(_perfil(user), objetivo, no_repetir=[actual['nombre']], pedido=pedido)
+    nuevas, _ = generar_comidas(_perfil(user, plan_dia.fecha), objetivo, no_repetir=[actual['nombre']], pedido=pedido)
     if actual['momento'] not in nuevas:
         raise ErrorPlan('Bruce no encontró otra opción que respete tus restricciones.', status.HTTP_502_BAD_GATEWAY)
     nueva = nuevas[actual['momento']]
@@ -533,6 +548,7 @@ def registrar(request):
         return Response({'error': 'Esa comida ya está registrada'}, status=status.HTTP_400_BAD_REQUEST)
 
     valores = {k: c[k] for k in ('calorias', 'proteina', 'carbos', 'grasas')}
+    planeadas = valores['calorias']
     nota = c.get('porcion', '')
     ajuste = request.data.get('ajuste')
     if ajuste is not None:
@@ -543,10 +559,14 @@ def registrar(request):
         valores['calorias'] = round(valores['calorias'])
         nota = str(ajuste.get('nota') or 'porción según la foto')[:200]
 
+    # Calidad del plan; si la foto mostró otra porción, en la misma proporción
+    datos_calidad = calidad.limpiar_calidad(c)
+    if ajuste is not None and planeadas:
+        datos_calidad = calidad.escalar(datos_calidad, valores['calorias'] / planeadas)
     comida = Comida.objects.create(
         usuario=request.user, fecha=fecha, nombre=c['nombre'][:200],
         descripcion=f"{NOMBRE_MOMENTO[c['momento']]} del plan de Bruce · {nota}"[:500],
-        **valores,
+        **valores, **datos_calidad,
     )
     c['registrada'] = True
     c['comida_id'] = comida.id

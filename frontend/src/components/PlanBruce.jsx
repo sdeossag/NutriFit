@@ -6,7 +6,7 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   IconCamera, IconCheck, IconChevronDown, IconChevronRight, IconClock, IconInfoCircle,
-  IconRefresh, IconSparkles, IconAlertTriangle,
+  IconRefresh, IconSparkles, IconAlertTriangle, IconLeaf,
 } from '@tabler/icons-react'
 import { cambiarComidaPlan, fotoComidaPlan, generarPlan, getPlan, registrarComidaPlan } from '../api'
 import { toast } from '../lib/toast'
@@ -46,6 +46,21 @@ function Cargando() {
         </div>
       ))}
     </div>
+  )
+}
+
+// Lo nutritivo del plato en una línea; planes viejos sin estos datos no muestran nada
+function CalidadPlan({ c }) {
+  const partes = [
+    c.frutas_verduras > 0 && `${+c.frutas_verduras.toFixed(1)} porc. de fruta o verdura`,
+    c.fibra > 0 && `${Math.round(c.fibra)} g de fibra`,
+  ].filter(Boolean)
+  if (!partes.length) return null
+  return (
+    <span className='nf-caption nf-num' style={{ display: 'flex', alignItems: 'center', gap: '4px', marginTop: '6px', color: 'var(--label-2)' }}>
+      <IconLeaf size={13} color='var(--green)' aria-hidden='true' style={{ flexShrink: 0 }} />
+      {partes.join(' · ')}
+    </span>
   )
 }
 
@@ -143,6 +158,7 @@ function ComidaPlan({ c, esHoy, abierta, onAbrir, onRegistrar, onCambiar, onFoto
             <Macro v={Math.round(c.carbos)} u='g C' color='var(--blue)' />
             <Macro v={Math.round(c.grasas)} u='g G' color='var(--orange)' />
           </span>
+          {!c.registrada && <CalidadPlan c={c} />}
         </span>
         {c.registrada
           ? <span className='nf-badge' style={{ '--tint': 'var(--green)', flexShrink: 0 }}><IconCheck size={12} strokeWidth={3} /> Registrada</span>

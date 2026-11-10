@@ -235,3 +235,124 @@ def calidad_dia(comidas, user):
         'metas': vacio['metas'],
         'hay_comidas': True,
     }
+
+
+# ── Para Bruce: plan, chat y resumen semanal ──────────────────────────────
+
+def limpiar_calidad(d):
+    """Solo los campos de calidad de lo que mande la IA (plan o chat), validados."""
+    d = d if isinstance(d, dict) else {}
+    return {**{c: _num(d.get(c), TOPES[c]) for c in CAMPOS_CALIDAD},
+            'procesamiento': _procesamiento(d.get('procesamiento'))}
+
+
+def escalar(datos, factor):
+    """Calidad de una porción distinta (foto, porciones). El procesamiento no cambia."""
+    factor = max(float(factor or 0), 0)
+    salida = {c: (None if datos.get(c) is None else round(min(datos[c] * factor, TOPES[c]), 1)) for c in CAMPOS_CALIDAD}
+    salida['procesamiento'] = _procesamiento(datos.get('procesamiento'))
+    return salida
+
+
+def _mil(n):
+    return f'{round(n):,}'.replace(',', '.')
+
+
+def texto_dia(cal):
+    """La calidad de hoy en pocas líneas para el prompt de Bruce (números ya calculados)."""
+    if cal['puntaje'] is None:
+        if cal['hay_comidas']:
+            return 'CALIDAD HOY: sin datos (lo registrado no trae fibra, azúcar ni sodio). No inventes la calidad.'
+        return 'CALIDAD HOY: todavía no ha comido nada registrado.'
+    partes = []
+    for c in cal['componentes']:
+        if c['sin_dato']:
+            continue
+        if c['clave'] == 'ultraprocesados':
+            partes.append(f"ultraprocesados {c['valor']} % de las calorías (ideal menos de 10 %)")
+        elif c['tipo'] == 'meta':
+            partes.append(f"{c['nombre'].lower()} {c['valor']:g} de {c['meta']} {c['unidad']}")
+        else:
+            valor = _mil(c['valor']) if c['clave'] == 'sodio' else f"{c['valor']:g}"
+            partes.append(f"{c['nombre'].lower()} {valor} {c['unidad']} (máx. {_mil(c['meta']) if c['clave'] == 'sodio' else c['meta']})")
+    lineas = [f"CALIDAD HOY: {cal['puntaje']}/100 ({cal['nivel_texto']}). " + '; '.join(partes) + '.']
+    if cal['mejora']:
+        lineas.append(f"• Lo que más subiría la calidad: {cal['mejora']}")
+    if cal['fuerte']:
+        lineas.append(f"• Lo mejor de hoy: {cal['fuerte']}")
+    return '\n'.join(lineas)
+
+
+def pendiente_plan(cal, metas):
+    """Qué le falta al día en calidad, para que el plan lo compense."""
+    total = {c['clave']: c['valor'] for c in cal['componentes'] if not c['sin_dato']}
+    lineas = [
+        f"- Frutas y verduras: le faltan {max(metas['frutas_verduras'] - (total.get('frutas_verduras') or 0), 0):g} porciones en el día.",
+        f"- Fibra: le faltan unos {max(round(metas['fibra'] - (total.get('fibra') or 0)), 0)} g.",
+        f"- Sodio: le quedan unos {_mil(max(metas['sodio'] - (total.get('sodio') or 0), 0))} mg para todo lo que falta.",
+        f"- Azúcar añadido: le quedan {max(round(metas['azucar'] - (total.get('azucar') or 0)), 0)} g como máximo.",
+    ]
+    if metas['hipertension']:
+        lineas.append('- Tiene hipertensión: poca sal, nada de embutidos, caldos en cubo ni salsas de paquete.')
+    if metas['glucosa']:
+        lineas.append('- Cuida la glucosa: sin azúcar añadido ni bebidas dulces; carbohidratos integrales con fibra y proteína.')
+    return '\n'.join(lineas)
+
+
+def calidad_semana(user, desde, hasta):
+    """Calidad día por día y lo que se repite en la semana, en una sola consulta.
+    Devuelve {'dias': {fecha: calidad_dia}, 'promedio', 'dias_con_dato', 'flojo', 'fuerte'}."""
+    from .models import Comida
+    campos = ('fecha', 'calorias', 'procesamiento', *CAMPOS_CALIDAD)
+    por_dia = {}
+    for c in Comida.objects.filter(usuario=user, fecha__range=[desde, hasta]).only(*campos):
+        por_dia.setdefault(c.fecha, []).append(c)
+    dias = {f: calidad_dia(cs, user) for f, cs in por_dia.items()}
+    validos = [d for d in dias.values() if d['puntaje'] is not None]
+    if not validos:
+        return {'dias': dias, 'promedio': None, 'dias_con_dato': 0, 'flojo': None, 'fuerte': None}
+
+    # Lo que más puntos quitó en promedio (y lo que mejor fue), con su valor diario típico
+    perdida, valores = {}, {}
+    for d in validos:
+        for c in d['componentes']:
+            if not c['sin_dato']:
+                perdida.setdefault(c['clave'], []).append(1 - c['puntos'] / c['max'])
+                valores.setdefault(c['clave'], []).append(c['valor'])
+    nombres = {clave: (nombre, unidad) for clave, nombre, _, unidad, _ in COMPONENTES}
+
+    def resumen(clave):
+        vals = valores[clave]
+        nombre, unidad = nombres[clave]
+        prom = sum(vals) / len(vals)
+        valor = f'{round(prom)} % de las calorías' if clave == 'ultraprocesados' else (
+            f'{_mil(prom)} {unidad} por día' if clave == 'sodio' else f'{round(prom, 1):g} {unidad} por día')
+        return {'clave': clave, 'nombre': nombre, 'promedio_dia': valor,
+                'cumplido': round(1 - fraccion(clave), 2)}
+
+    def fraccion(clave):   # parte de los puntos que se perdió en promedio
+        return sum(perdida[clave]) / len(perdida[clave])
+    maximos = {clave: maximo for clave, _, maximo, _, _ in COMPONENTES}
+    # Lo más flojo: lo que más puntos quitó (frutas y verduras pesa más que la grasa saturada)
+    flojo_k = max(perdida, key=lambda k: fraccion(k) * maximos[k])
+    fuerte_k = min(perdida, key=lambda k: (fraccion(k), -maximos[k]))
+    flojo = resumen(flojo_k) if fraccion(flojo_k) >= 0.25 else None
+    fuerte = resumen(fuerte_k) if fraccion(fuerte_k) <= 0.1 else None
+    return {
+        'dias': dias,
+        'promedio': round(sum(d['puntaje'] for d in validos) / len(validos)),
+        'dias_con_dato': len(validos),
+        'flojo': flojo, 'fuerte': fuerte,
+    }
+
+
+def texto_semana(sem):
+    """Una línea para Bruce con el patrón de la semana."""
+    if not sem['dias_con_dato']:
+        return '• Calidad de la semana: sin datos de fibra, azúcar ni sodio.'
+    texto = f"• Calidad de la semana: {sem['promedio']}/100 de promedio en {sem['dias_con_dato']} días con datos."
+    if sem['flojo']:
+        texto += f" Lo más flojo: {sem['flojo']['nombre'].lower()} ({sem['flojo']['promedio_dia']})."
+    if sem['fuerte']:
+        texto += f" Lo mejor: {sem['fuerte']['nombre'].lower()} ({sem['fuerte']['promedio_dia']})."
+    return texto
