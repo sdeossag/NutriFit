@@ -6,6 +6,7 @@ import {
 } from '@tabler/icons-react'
 import { registrarPeso, getProgresoCompleto, getHistorialEjercicios, getLogros, marcarLogrosVistos, getGastoReal } from '../api'
 import Segmented from '../components/Segmented'
+import CalidadSemana, { TendenciaCalidad } from '../components/CalidadSemana'
 import { toast } from '../lib/toast'
 import { haptic, useEntrada } from '../lib/motion'
 import bruceFace from '../assets/bruce-face.webp'
@@ -982,6 +983,9 @@ export default function ProgressScreen({ t, screen }) {
             <BarrasComparacion actual={semanaActual} anterior={semanaAnterior} metaCal={metaCal} animado={animado} />
           </section>
 
+          {/* Calidad: qué tan nutritiva va la semana, no solo cuánto */}
+          <CalidadSemana calidad={data.calidad} animado={animado} {...enter(90)} />
+
           {/* Peso + racha */}
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             <section {...enter(120)} style={{ ...enter(120).style, padding: '16px' }}>
@@ -1130,6 +1134,7 @@ export default function ProgressScreen({ t, screen }) {
             </div>
             <GridMensual dias={diasMes} metaCal={metaCal} animado={animado} />
           </section>
+          <TendenciaCalidad semanas={data.calidad?.semanas} animado={animado} className='nf-card' style={{ padding: '18px' }} />
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
             {[
               { label: 'Días de gym',   val: diasMes.filter(d => d.gym).length, unit: 'días', color: C.green },

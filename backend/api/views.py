@@ -1913,6 +1913,7 @@ def progreso_completo(request):
         },
         'objetivo':         user.objetivo,
         'peso_objetivo':    user.peso_objetivo_kg,
+        'calidad':          calidad.tendencia(user, hoy),
     })
 
 
