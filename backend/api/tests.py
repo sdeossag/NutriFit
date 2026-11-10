@@ -1556,3 +1556,23 @@ class CalidadNutricionalTests(Base):
         self.api.patch(f'/api/alacena/{pan}/', {'fibra': 4}, format='json')
         datos = next(a for a in self.api.get('/api/alacena/').data if a['id'] == plato['id'])
         self.assertEqual(datos['fibra'], 11)
+
+
+class RespuestaCortadaTests(Base):
+    def resp(self, fin, contenido='{"a": 1}'):
+        r = mock.Mock(status_code=200, headers={})
+        r.json.return_value = {'choices': [{'finish_reason': fin, 'message': {'content': contenido}}]}
+        return r
+
+    def test_reintenta_con_mas_tokens_si_se_corta(self):
+        from .views import _groq_chat
+        with mock.patch('api.views.requests.post', side_effect=[self.resp('length', '{"a"'), self.resp('stop')]) as post:
+            self.assertEqual(_groq_chat({'model': 'x', 'messages': [], 'max_tokens': 1000}), '{"a": 1}')
+        self.assertEqual(post.call_args.kwargs['json']['max_tokens'], 1600)
+
+    def test_json_cortado_dos_veces_es_error_no_datos_a_medias(self):
+        import json
+        from .views import _groq_chat
+        with mock.patch('api.views.requests.post', side_effect=[self.resp('length'), self.resp('length')]):
+            with self.assertRaises(json.JSONDecodeError):
+                _groq_chat({'model': 'x', 'messages': [], 'max_tokens': 1000, 'response_format': {'type': 'json_object'}})

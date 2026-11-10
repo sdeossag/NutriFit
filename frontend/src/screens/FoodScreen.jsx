@@ -34,10 +34,27 @@ const ALACENA_INICIAL = [
   { nombre: 'Pasta pesto',                descripcion: '150g pasta + pesto',    calorias: 480, proteina: 16, carbos: 68, grasas: 18 },
 ]
 
+// Calidad: vacío (null) = sin dato, nunca 0 inventado
+const CLAVES_CALIDAD = ['fibra', 'azucar', 'sodio', 'grasa_sat', 'frutas_verduras', 'procesamiento']
+
 const soloMacros = (x) => ({
   nombre: x.nombre, descripcion: x.descripcion || '',
   calorias: x.calorias, proteina: x.proteina, carbos: x.carbos, grasas: x.grasas,
+  ...Object.fromEntries(CLAVES_CALIDAD.map(k => [k, x[k] ?? null])),
 })
+
+const PROCESAMIENTO = {
+  1: { texto: 'Natural',        tint: 'var(--green)' },
+  2: { texto: 'Procesado',      tint: 'var(--yellow)' },
+  3: { texto: 'Ultraprocesado', tint: 'var(--orange)' },
+}
+const SELLOS = {
+  azucares:         'Alto en azúcares',
+  sodio:            'Alto en sodio',
+  grasas_saturadas: 'Alto en grasas saturadas',
+  grasas_trans:     'Contiene grasas trans',
+  edulcorantes:     'Contiene edulcorantes',
+}
 
 // Números que escribe la persona: acepta coma decimal y nunca negativos
 const aNumero = (v, decimales = 1) => {
@@ -45,6 +62,9 @@ const aNumero = (v, decimales = 1) => {
   const f = 10 ** decimales
   return Number.isFinite(n) ? Math.max(0, Math.round(n * f) / f) : 0
 }
+// Campo opcional: vacío = sin dato (null), no 0
+const aOpcional = (v, decimales = 1) => (String(v ?? '').trim() === '' ? null : aNumero(v, decimales))
+const aTexto = (v) => (v == null ? '' : String(v))
 // 0.5 → "½", 1.5 → "1½"
 const fmtPorcion = (n) => (n % 1 === 0 ? String(n) : n % 1 === 0.5 ? `${Math.floor(n) || ''}½` : String(+n.toFixed(2)))
 
@@ -55,16 +75,24 @@ const CAMPOS_MACROS = [
   { key: 'grasas',   label: 'Grasas',   unit: 'g',    mode: 'decimal' },
 ]
 
-function CamposMacros({ valores, onCambio }) {
+const CAMPOS_EXTRA = [
+  { key: 'fibra',     label: 'Fibra',          unit: 'g',  mode: 'decimal' },
+  { key: 'azucar',    label: 'Azúcar añadido', unit: 'g',  mode: 'decimal' },
+  { key: 'sodio',     label: 'Sodio',          unit: 'mg', mode: 'numeric' },
+  { key: 'grasa_sat', label: 'Grasa saturada', unit: 'g',  mode: 'decimal' },
+]
+
+function CamposMacros({ valores, onCambio, campos = CAMPOS_MACROS, opcional = false }) {
   return (
     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
-      {CAMPOS_MACROS.map(f => (
+      {campos.map(f => (
         <label key={f.key} style={{ position: 'relative', display: 'block' }}>
           <span className='nf-caption' style={{ display: 'block', margin: '0 0 4px 4px', fontWeight: 600 }}>{f.label}</span>
           <input
             type='number' inputMode={f.mode}
             className='nf-input nf-num'
-            value={valores[f.key]}
+            value={valores[f.key] ?? ''}
+            placeholder={opcional ? 'Sin dato' : undefined}
             onChange={e => onCambio(f.key, e.target.value)}
             onFocus={e => e.target.select()}
             style={{ paddingRight: '44px' }}
@@ -73,6 +101,33 @@ function CamposMacros({ valores, onCambio }) {
         </label>
       ))}
     </div>
+  )
+}
+
+// Fibra, azúcar, sodio y grasa saturada: opcionales (vacío = sin dato)
+function CamposExtra({ valores, onCambio }) {
+  return (
+    <>
+      <p className='nf-caption' style={{ margin: '6px 4px -2px', fontWeight: 600 }}>Calidad · opcional</p>
+      <CamposMacros valores={valores} onCambio={onCambio} campos={CAMPOS_EXTRA} opcional />
+    </>
+  )
+}
+
+// Fibra, azúcar, sodio… en una línea, solo lo que tiene dato
+function NutrientesFila({ datos }) {
+  const items = [
+    datos.fibra != null           && `Fibra ${+datos.fibra.toFixed(1)} g`,
+    datos.azucar != null          && `Azúcar añadido ${+datos.azucar.toFixed(1)} g`,
+    datos.sodio != null           && `Sodio ${Math.round(datos.sodio).toLocaleString('es-CO')} mg`,
+    datos.grasa_sat != null       && `Grasa sat. ${+datos.grasa_sat.toFixed(1)} g`,
+    datos.frutas_verduras > 0     && `Fruta/verdura ${+datos.frutas_verduras.toFixed(1)} porc.`,
+  ].filter(Boolean)
+  if (!items.length) return null
+  return (
+    <p className='nf-caption nf-num' style={{ margin: '-4px 4px 12px', lineHeight: 1.6 }}>
+      {items.join(' · ')}
+    </p>
   )
 }
 
@@ -151,6 +206,7 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
     descripcion: resultadoLocal.descripcion ?? '',
     calorias: String(resultadoLocal.calorias ?? 0), proteina: String(resultadoLocal.proteina ?? 0),
     carbos:   String(resultadoLocal.carbos ?? 0),   grasas:   String(resultadoLocal.grasas ?? 0),
+    ...Object.fromEntries(CAMPOS_EXTRA.map(f => [f.key, aTexto(resultadoLocal[f.key])])),
   })
 
   const aplicarNumeros = () => {
@@ -159,8 +215,12 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
       descripcion: numeros.descripcion.trim(),
       calorias: Math.round(aNumero(numeros.calorias, 0)),
       proteina: aNumero(numeros.proteina), carbos: aNumero(numeros.carbos), grasas: aNumero(numeros.grasas),
+      fibra: aOpcional(numeros.fibra), azucar: aOpcional(numeros.azucar),
+      sodio: aOpcional(numeros.sodio, 0), grasa_sat: aOpcional(numeros.grasa_sat),
     }
-    const cambio = ['descripcion', 'calorias', 'proteina', 'carbos', 'grasas'].some(k => nuevo[k] !== (resultadoLocal[k] ?? (k === 'descripcion' ? '' : 0)))
+    const vacio = (k) => (k === 'descripcion' ? '' : CAMPOS_EXTRA.some(f => f.key === k) ? null : 0)
+    const cambio = ['descripcion', 'calorias', 'proteina', 'carbos', 'grasas', ...CAMPOS_EXTRA.map(f => f.key)]
+      .some(k => nuevo[k] !== (resultadoLocal[k] ?? vacio(k)))
     setResultadoLocal(nuevo)
     setNumeros(null)
     if (cambio) setReanalizado(true)
@@ -233,6 +293,14 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
               <span className='nf-badge' style={{ '--tint': 'var(--blue)' }}><IconWorld size={12} /> Datos de internet</span>
             )}
             {reanalizado && <span className='nf-badge' style={{ '--tint': 'var(--orange)' }}><IconCheck size={12} /> Corregido</span>}
+            {PROCESAMIENTO[resultadoLocal.procesamiento] && (
+              <span className='nf-badge' style={{ '--tint': PROCESAMIENTO[resultadoLocal.procesamiento].tint }}>
+                {PROCESAMIENTO[resultadoLocal.procesamiento].texto}
+              </span>
+            )}
+            {(resultadoLocal.sellos ?? []).filter(s => SELLOS[s]).map(s => (
+              <span key={s} className='nf-badge nf-sello'>{SELLOS[s]}</span>
+            ))}
           </div>
 
           {numeros ? (
@@ -245,7 +313,8 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
                 onChange={e => setNumeros(p => ({ ...p, descripcion: e.target.value }))}
               />
               <CamposMacros valores={numeros} onCambio={(k, v) => setNumeros(p => ({ ...p, [k]: v }))} />
-              <div style={{ display: 'flex', gap: '8px' }}>
+              <CamposExtra valores={numeros} onCambio={(k, v) => setNumeros(p => ({ ...p, [k]: v }))} />
+              <div style={{ display: 'flex', gap: '8px', marginTop: '4px' }}>
                 <button onClick={() => setNumeros(null)} className='nf-btn nf-btn--gray' style={{ flex: 1 }}>Cancelar</button>
                 <button onClick={aplicarNumeros} className='nf-btn nf-btn--tinted' style={{ flex: 1 }}>
                   <IconCheck size={17} /> Listo
@@ -253,9 +322,12 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
               </div>
             </div>
           ) : (
-            <div style={{ background: 'rgba(0,0,0,0.22)', borderRadius: '14px', padding: '12px 8px', marginBottom: '12px' }}>
-              <MacroResumen kcal={resultadoLocal.calorias} p={resultadoLocal.proteina} c={resultadoLocal.carbos} g={resultadoLocal.grasas} />
-            </div>
+            <>
+              <div style={{ background: 'rgba(0,0,0,0.22)', borderRadius: '14px', padding: '12px 8px', marginBottom: '12px' }}>
+                <MacroResumen kcal={resultadoLocal.calorias} p={resultadoLocal.proteina} c={resultadoLocal.carbos} g={resultadoLocal.grasas} />
+              </div>
+              <NutrientesFila datos={resultadoLocal} />
+            </>
           )}
 
           {modo === 'etiqueta' ? (
@@ -368,6 +440,7 @@ function EditarAlimento({ form, setForm, onGuardar, guardando }) {
       <input className='nf-input' placeholder='Descripción (ej: 3 galletas 34g)' aria-label='Descripción' value={form.descripcion}
         onChange={e => setForm(p => ({ ...p, descripcion: e.target.value }))} />
       <CamposMacros valores={form} onCambio={(k, v) => setForm(p => ({ ...p, [k]: v }))} />
+      <CamposExtra valores={form} onCambio={(k, v) => setForm(p => ({ ...p, [k]: v }))} />
       <button onClick={onGuardar} disabled={guardando || !form.nombre} className='nf-btn nf-btn--primary nf-btn--lg nf-btn--block' style={{ marginTop: '6px' }}>
         {guardando ? 'Guardando…' : 'Guardar cambios'}
       </button>
@@ -650,6 +723,10 @@ export default function FoodScreen({ screen }) {
         proteina:    parseFloat(formEditar.proteina) || 0,
         carbos:      parseFloat(formEditar.carbos)   || 0,
         grasas:      parseFloat(formEditar.grasas)   || 0,
+        fibra:       aOpcional(formEditar.fibra),
+        azucar:      aOpcional(formEditar.azucar),
+        sodio:       aOpcional(formEditar.sodio, 0),
+        grasa_sat:   aOpcional(formEditar.grasa_sat),
       })
       setAlacena(prev => prev.map(a => a.id === actualizado.id ? actualizado : a))
       if (alacena.some(a => a.es_plato && a.ingredientes?.some(i => i.alimento === actualizado.id))) {
@@ -1061,7 +1138,10 @@ export default function FoodScreen({ screen }) {
                     <button
                       onClick={() => {
                         if (a.es_plato) return abrirPlato(a)
-                        setFormEditar({ ...a, calorias: String(a.calorias), proteina: String(a.proteina), carbos: String(a.carbos), grasas: String(a.grasas) })
+                        setFormEditar({
+                          ...a, calorias: String(a.calorias), proteina: String(a.proteina), carbos: String(a.carbos), grasas: String(a.grasas),
+                          ...Object.fromEntries(CAMPOS_EXTRA.map(f => [f.key, aTexto(a[f.key])])),
+                        })
                         setModal('editar')
                       }}
                       className='nf-icon-btn'

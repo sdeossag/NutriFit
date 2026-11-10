@@ -4,6 +4,7 @@ import {
   IconWheat, IconMessageCircle, IconRefresh,
 } from '@tabler/icons-react'
 import MacroBar from '../components/MacroBar'
+import CalidadCard from '../components/CalidadCard'
 import UserAvatar from '../components/UserAvatar'
 import { toast } from '../lib/toast'
 import { getResumenHoy, getBruceFrase, sesionDeHoy } from '../api'
@@ -441,6 +442,8 @@ export default function HomeScreen({ t, lang, screen, usuario, onGoToProfile, on
             )
           })}
         </div>
+
+        <CalidadCard calidad={resumen?.calidad} entrar={entrar} cargando={sinDatosAun} />
 
         <BruceCard resumen={resumen} entrar={entrar} onOpenChat={onOpenChat} usuario={usuario} />
       </div>

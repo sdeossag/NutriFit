@@ -179,13 +179,17 @@ def calidad_dia(comidas, user):
             valor = round(100 * ultra / kcal_k) if kcal_k else None
             meta = 10
             fraccion = _lineal(valor / 100, 0.10, 0.60) if kcal_k else None
+            proyeccion = pct_kcal = None
         else:
             total, kcal_k = datos(clave)
             valor = round(total, 1) if kcal_k else None
             meta = metas[clave]
-            fraccion = None
+            fraccion = proyeccion = pct_kcal = None
             if kcal_k:
                 densidad = total / kcal_k * kcal_meta   # lo que comerías en el día a este ritmo
+                proyeccion = round(densidad, 1)
+                if clave in ('azucar', 'grasa_sat'):
+                    pct_kcal = round(100 * total * (4 if clave == 'azucar' else 9) / kcal_k)
                 if clave in ('frutas_verduras', 'fibra'):
                     fraccion = min(densidad / meta, 1.0)
                 elif clave == 'azucar':
@@ -200,6 +204,9 @@ def calidad_dia(comidas, user):
         componentes.append({
             'clave': clave, 'nombre': nombre, 'tipo': tipo, 'unidad': unidad,
             'valor': valor, 'meta': meta, 'max': maximo,
+            # Para explicar el puntaje: a qué llegaría el día a este ritmo y,
+            # en azúcar y grasa saturada, qué % de las calorías son
+            'proyeccion': proyeccion, 'pct_kcal': pct_kcal,
             'puntos': None if fraccion is None else round(maximo * fraccion, 1),
             'sin_dato': fraccion is None,
         })
@@ -217,7 +224,7 @@ def calidad_dia(comidas, user):
     if peor['max'] - peor['puntos'] >= peor['max'] * 0.3:
         valor = peor['valor'] or 0
         mejora = MEJORA[peor['clave']].format(valor=valor, meta=peor['meta'], valor_mil=f'{round(valor):,}'.replace(',', '.'))
-    buenos = [c for c in validos if c['puntos'] >= c['max'] * 0.9]
+    buenos = [c for c in validos if c['puntos'] >= c['max'] * 0.95]
     fuerte = FUERTE[max(buenos, key=lambda c: c['max'])['clave']] if buenos else None
 
     return {

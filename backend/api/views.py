@@ -135,7 +135,7 @@ def _adaptar_payload(payload):
 GROQ_URL = 'https://api.groq.com/openai/v1/chat/completions'
 
 
-def _groq_post(payload, timeout):
+def _groq_post(payload, timeout, eleccion=False):
     """POST a Groq con dos salidas ante el límite (429): si pide esperar poco,
     espera y reintenta; si sigue lleno, prueba con el modelo pequeño, que tiene su
     propia cuota. Así la persona recibe una respuesta en vez de "problema técnico"."""
@@ -154,12 +154,23 @@ def _groq_post(payload, timeout):
         logger.warning('groq_respaldo %s -> %s', payload.get('model'), respaldo)
         resp = requests.post(GROQ_URL, headers=headers, json=_adaptar_payload({**payload, 'model': respaldo}), timeout=timeout)
     resp.raise_for_status()
-    return resp.json()['choices'][0]['message']
+    choice = resp.json()['choices'][0]
+    return choice if eleccion else choice['message']
 
 
 def _groq_chat(payload, timeout=30):
-    """POST genérico a Groq chat completions. Devuelve el texto crudo del mensaje."""
-    return (_groq_post(payload, timeout).get('content') or '').strip()
+    """POST genérico a Groq chat completions. Devuelve el texto crudo del mensaje.
+
+    Si la respuesta se corta por falta de tokens (el razonamiento también los
+    gasta), reintenta una vez con más espacio. Un JSON cortado no se entrega:
+    se perderían alimentos sin que nadie se entere."""
+    choice = _groq_post(payload, timeout, eleccion=True)
+    if choice.get('finish_reason') == 'length' and payload.get('max_tokens'):
+        logger.warning('groq_cortado %s max_tokens=%s', payload.get('model'), payload['max_tokens'])
+        choice = _groq_post({**payload, 'max_tokens': min(int(payload['max_tokens'] * 1.6), 4000)}, timeout, eleccion=True)
+        if choice.get('finish_reason') == 'length' and payload.get('response_format'):
+            raise json.JSONDecodeError('respuesta cortada por falta de tokens', '', 0)
+    return (choice['message'].get('content') or '').strip()
 
 
 def _groq_mensaje(payload, timeout=25):
@@ -1164,19 +1175,19 @@ def _sumar_alimentos(data):
     return {
         **calidad.sumar_nutrientes(alimentos),
         'es_comida':   True,
-        'nombre':      data.get('nombre') or alimentos[0].get('nombre', 'Comida'),
+        'nombre':      str(data.get('nombre') or alimentos[0].get('nombre') or 'Comida')[:200],
         'calorias':    calorias,
         'proteina':    proteina,
         'carbos':      carbos,
         'grasas':      grasas,
         'confianza':   confianza,
-        'descripcion': data.get('descripcion') or data.get('observacion', ''),
+        'descripcion': str(data.get('descripcion') or data.get('observacion') or '')[:300],
         'fuente':      'estimacion',
         'alimentos':   [calidad.limpiar_alimento(a) for a in alimentos[:20]],
     }
 
 
-_FORMATO_ANALISIS = """Responde únicamente con un objeto JSON con esta forma:
+_FORMATO_ANALISIS = """Responde únicamente con un objeto JSON compacto (en una sola línea, sin saltos de línea ni sangría) con esta forma:
 {
   "observacion": "qué se ve, en una frase",
   "es_comida": true,
@@ -1192,10 +1203,10 @@ _FORMATO_ANALISIS = """Responde únicamente con un objeto JSON con esta forma:
 Por cada alimento, además de los macros:
 - fibra: gramos de fibra.
 - azucar: gramos de azúcar AÑADIDO (el de gaseosas, jugos endulzados, dulces, salsas, panadería). El azúcar natural de la fruta entera o de la leche sola NO cuenta: una fruta tiene 0.
-- sodio: miligramos de sodio, contando la sal típica de la preparación colombiana (embutidos, quesos, salsas y paquetes llevan mucho).
+- sodio: miligramos de sodio de la comida YA PREPARADA, con la sal de cocina (no el valor del ingrediente crudo). Referencias por porción: fríjoles o lentejas guisados 350-500; arroz con sal 250-400; carne o pollo sazonado 300-450; chorizo 600-900; arepa con sal 200-300; huevo frito con sal 150-250; fruta o verdura cruda sin sal 0-10.
 - grasa_sat: gramos de grasa saturada.
 - frutas_verduras: porciones de fruta o verdura (1 porción ≈ 80 g). Papa, yuca, plátano y arepa NO cuentan; fríjoles o lentejas cuentan máximo 1. Jugo colado máximo 1.
-- procesamiento: 1 = natural o poco procesado (fruta, verdura, huevo, carne, arroz, preparación casera); 2 = procesado (pan de panadería, queso, conservas, carne curada artesanal); 3 = ultraprocesado (gaseosa, paquetes, galletas, embutidos, nuggets, cereales azucarados, salsas industriales, comida rápida).
+- procesamiento: 1 = natural o poco procesado (fruta, verdura, huevo, carne, arroz, preparación casera); 2 = procesado (pan de panadería, queso, conservas, carne curada artesanal); 3 = ultraprocesado (gaseosa, paquetes, galletas, embutidos como chorizo, salchicha, salchichón, mortadela o jamón, nuggets, cereales azucarados, salsas industriales, comida rápida). El chicharrón casero es 2.
 
 Confianza: "alta" si se reconoce sin duda; "media" si se reconoce pero la preparación, los ingredientes o la porción son inciertos; "baja" si la foto es borrosa, oscura o ambigua."""
 
@@ -1254,7 +1265,7 @@ La persona corrige: es "{correccion}". Confía en su corrección para saber QUÉ
         payload = {
             'model': settings.GROQ_MODEL_TEXTO,
             'messages': [{'role': 'user', 'content': prompt}],
-            'max_tokens': 1200,
+            'max_tokens': 2000,   # gpt-oss razona aunque se pida poco: deja espacio al JSON
             'temperature': 0.1,
             'reasoning_effort': 'none',
             'response_format': {'type': 'json_object'},
@@ -1277,8 +1288,9 @@ Calcula los macros de la porción que se ve con valores estándar (USDA o ICBF).
                 {'type': 'image_url', 'image_url': {'url': _preparar_imagen(imagen_b64)}},
             ]}],
             # El razonamiento cuenta dentro de este máximo: con 900 a veces no
-            # quedaba espacio para el JSON y la respuesta llegaba cortada
-            'max_tokens':  1500,
+            # quedaba espacio para el JSON y la respuesta llegaba cortada. Con
+            # los nutrientes de calidad el JSON es más largo
+            'max_tokens':  1800,
             'temperature': 0.1,
             # Razona antes de responder (mejora la identificación) pero sin mezclar
             # ese razonamiento en el texto: la respuesta llega como JSON limpio.
@@ -1385,6 +1397,7 @@ Usa confianza "baja" si la etiqueta está muy borrosa o incompleta. Nunca uses 0
         'max_tokens':       900,
         'temperature':      0.1,
         'reasoning_effort': 'none',
+        'response_format':  {'type': 'json_object'},
     }
 
     try:
