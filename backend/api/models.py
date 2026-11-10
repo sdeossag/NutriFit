@@ -1,5 +1,6 @@
 from django.db import models
 from django.contrib.auth.models import AbstractUser
+from django.core.validators import MaxValueValidator, MinValueValidator
 from django.utils import timezone
 
 import re
@@ -261,7 +262,31 @@ class AjusteGasto(models.Model):
 #  COMIDAS
 # ──────────────────────────────────────────────
 
-class Comida(models.Model):
+def _rango(maximo, minimo=0):
+    return [MinValueValidator(minimo), MaxValueValidator(maximo)]
+
+
+# Campos de calidad (más allá de los macros). Vacío = sin dato: las comidas
+# viejas o las que nadie estimó no cuentan como "0 g de fibra".
+CAMPOS_CALIDAD = ('fibra', 'azucar', 'sodio', 'grasa_sat', 'frutas_verduras')
+
+
+class NutrientesCalidad(models.Model):
+    PROCESAMIENTO = [(1, 'Natural o poco procesado'), (2, 'Procesado'), (3, 'Ultraprocesado')]
+
+    fibra           = models.FloatField(null=True, blank=True, validators=_rango(200))      # g
+    azucar          = models.FloatField(null=True, blank=True, validators=_rango(500))      # g de azúcar añadido
+    sodio           = models.FloatField(null=True, blank=True, validators=_rango(20000))    # mg
+    grasa_sat       = models.FloatField(null=True, blank=True, validators=_rango(300))      # g
+    frutas_verduras = models.FloatField(null=True, blank=True, validators=_rango(20))       # porciones de ~80 g
+    procesamiento   = models.PositiveSmallIntegerField(null=True, blank=True, choices=PROCESAMIENTO,
+                                                       validators=_rango(3, 1))
+
+    class Meta:
+        abstract = True
+
+
+class Comida(NutrientesCalidad):
     usuario     = models.ForeignKey(
         'Usuario', on_delete=models.CASCADE,
         null=True, blank=True, related_name='comidas'
@@ -275,7 +300,8 @@ class Comida(models.Model):
     fecha       = models.DateField(default=timezone.localdate)
     creado_en   = models.DateTimeField(auto_now_add=True)
 
-    class Meta:
+    class Meta(NutrientesCalidad.Meta):
+        abstract = False
         ordering = ['-creado_en']
         indexes  = [models.Index(fields=['usuario', 'fecha'], name='comida_usuario_fecha')]
 
@@ -360,7 +386,7 @@ class PesoCorporal(models.Model):
 #  ALACENA
 # ──────────────────────────────────────────────
 
-class AlimentoAlacena(models.Model):
+class AlimentoAlacena(NutrientesCalidad):
     usuario     = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='alacena')
     nombre      = models.CharField(max_length=200)
     descripcion = models.CharField(max_length=300, blank=True)
@@ -375,7 +401,8 @@ class AlimentoAlacena(models.Model):
     creado_en   = models.DateTimeField(auto_now_add=True)
     actualizado = models.DateTimeField(auto_now=True)
 
-    class Meta:
+    class Meta(NutrientesCalidad.Meta):
+        abstract = False
         ordering = ['-veces_usado', '-creado_en']
 
     def __str__(self):
@@ -390,10 +417,24 @@ class AlimentoAlacena(models.Model):
         self.proteina = round(suma('proteina'), 1)
         self.carbos   = round(suma('carbos'), 1)
         self.grasas   = round(suma('grasas'), 1)
+        # Nutrientes de calidad: suma de los ingredientes que tienen el dato;
+        # si ninguno lo tiene, el plato tampoco
+        for campo in CAMPOS_CALIDAD:
+            conocidos = [i for i in partes if getattr(i.alimento, campo) is not None]
+            setattr(self, campo, round(sum(getattr(i.alimento, campo) * i.porciones for i in conocidos), 1) if conocidos else None)
+        # Procesamiento: promedio ponderado por calorías (una salsa no vuelve
+        # ultraprocesado todo el plato)
+        con_proc = [i for i in partes if i.alimento.procesamiento]
+        peso = sum(i.alimento.calorias * i.porciones for i in con_proc)
+        if peso > 0:
+            self.procesamiento = round(sum(i.alimento.procesamiento * i.alimento.calorias * i.porciones for i in con_proc) / peso)
+        else:
+            self.procesamiento = max((i.alimento.procesamiento for i in con_proc), default=None)
         self.descripcion = ' + '.join(
             f"{i.porciones:g}× {i.alimento.nombre}" for i in partes
         )[:300]
-        self.save(update_fields=['calorias', 'proteina', 'carbos', 'grasas', 'descripcion', 'actualizado'])
+        self.save(update_fields=['calorias', 'proteina', 'carbos', 'grasas', *CAMPOS_CALIDAD,
+                                 'procesamiento', 'descripcion', 'actualizado'])
 
     def recalcular_platos(self):
         """Recalcula los platos que usan este alimento."""

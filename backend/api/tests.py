@@ -1469,3 +1469,90 @@ class PlatosAlacenaTests(Base):
         with CaptureQueriesContext(connection) as q:
             self.api.get('/api/alacena/')
         self.assertLessEqual(len(q), 4)
+
+
+class CalidadNutricionalTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.user.meta_calorias = 2000
+        self.user.save(update_fields=['meta_calorias'])
+
+    def comida(self, kcal, **campos):
+        return Comida.objects.create(usuario=self.user, nombre='x', calorias=kcal, fecha=timezone.localdate(), **campos)
+
+    def calidad(self):
+        from .calidad import calidad_dia
+        return calidad_dia(list(Comida.objects.filter(usuario=self.user)), self.user)
+
+    def test_sin_comidas_no_hay_puntaje(self):
+        self.assertIsNone(self.calidad()['puntaje'])
+
+    def test_comidas_viejas_sin_datos_no_cuentan_como_cero(self):
+        self.comida(600)
+        c = self.calidad()
+        self.assertIsNone(c['puntaje'])
+        self.assertTrue(all(x['sin_dato'] for x in c['componentes']))
+
+    def test_dia_nutritivo_vs_dia_de_paquetes_con_las_mismas_calorias(self):
+        self.comida(1000, fibra=18, azucar=5, sodio=700, grasa_sat=6, frutas_verduras=4, procesamiento=1)
+        bueno = self.calidad()['puntaje']
+        Comida.objects.all().delete()
+        self.comida(1000, fibra=3, azucar=70, sodio=2200, grasa_sat=25, frutas_verduras=0, procesamiento=3)
+        malo = self.calidad()
+        self.assertGreaterEqual(bueno, 85)
+        self.assertLess(malo['puntaje'], 30)
+        self.assertIsNotNone(malo['mejora'])
+
+    def test_es_densidad_no_castiga_la_manana(self):
+        # Solo el desayuno (400 kcal) con buena fibra y fruta: ya debe verse bien
+        self.comida(400, fibra=6, azucar=0, sodio=200, grasa_sat=2, frutas_verduras=1.5, procesamiento=1)
+        self.assertGreaterEqual(self.calidad()['puntaje'], 85)
+
+    def test_hipertension_baja_la_meta_de_sodio(self):
+        from .calidad import metas_calidad
+        self.assertEqual(metas_calidad(self.user)['sodio'], 2000)
+        self.user.lesiones = 'Tengo hipertensión controlada'
+        self.assertEqual(metas_calidad(self.user)['sodio'], 1500)
+
+    def test_resumen_incluye_calidad(self):
+        self.comida(500, fibra=8, frutas_verduras=2, procesamiento=1)
+        r = self.api.get('/api/resumen/')
+        self.assertIn('puntaje', r.data['calidad'])
+        self.assertIsNotNone(r.data['calidad']['puntaje'])
+
+    def test_rechaza_valores_absurdos(self):
+        r = self.api.post('/api/comidas/', {'nombre': 'x', 'calorias': 100, 'sodio': -5}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = self.api.post('/api/comidas/', {'nombre': 'x', 'calorias': 100, 'procesamiento': 7}, format='json')
+        self.assertEqual(r.status_code, 400)
+        r = self.api.post('/api/comidas/', {'nombre': 'x', 'calorias': 100, 'fibra': 8, 'procesamiento': 1}, format='json')
+        self.assertEqual(r.status_code, 201)
+
+    def test_limpia_lo_que_devuelve_la_ia(self):
+        from .calidad import limpiar_etiqueta, sumar_nutrientes
+        e = limpiar_etiqueta({'nombre': 'G' * 500, 'calorias': '140', 'sodio': 999999, 'fibra': 'mucha',
+                              'procesamiento': 9, 'sellos': ['azucares', '<script>'], 'extra': 'x'}, 'etiqueta')
+        self.assertEqual(len(e['nombre']), 200)
+        self.assertEqual((e['calorias'], e['sodio'], e['fibra'], e['procesamiento']), (140, 20000, None, None))
+        self.assertEqual(e['sellos'], ['azucares'])
+        self.assertNotIn('extra', e)
+        t = sumar_nutrientes([
+            {'calorias': 300, 'fibra': 4, 'procesamiento': 1},
+            {'calorias': 100, 'fibra': 1, 'azucar': 20, 'procesamiento': 3},
+        ])
+        self.assertEqual((t['fibra'], t['azucar'], t['sodio'], t['procesamiento']), (5, 20, None, 2))
+
+    def test_platos_y_alacena_llevan_la_calidad(self):
+        pan = self.api.post('/api/alacena/', {'nombre': 'Pan', 'calorias': 80, 'fibra': 2, 'sodio': 150, 'procesamiento': 2}, format='json').data['id']
+        fruta = self.api.post('/api/alacena/', {'nombre': 'Banano', 'calorias': 100, 'fibra': 3, 'frutas_verduras': 1, 'procesamiento': 1}, format='json').data['id']
+        plato = self.api.post('/api/alacena/', {'nombre': 'Desayuno', 'ingredientes': [
+            {'alimento': pan, 'porciones': 2}, {'alimento': fruta, 'porciones': 1}]}, format='json').data
+        self.assertEqual((plato['fibra'], plato['sodio'], plato['frutas_verduras']), (7, 300, 1))
+        self.assertIsNone(plato['azucar'])
+        r = self.api.post(f"/api/alacena/{plato['id']}/usar/", {'porciones': 0.5}, format='json')
+        self.assertEqual((r.data['fibra'], r.data['sodio'], r.data['frutas_verduras']), (3.5, 150, 0.5))
+        self.assertIsNone(r.data['azucar'])
+        # Cambia la fibra del pan → el plato se recalcula
+        self.api.patch(f'/api/alacena/{pan}/', {'fibra': 4}, format='json')
+        datos = next(a for a in self.api.get('/api/alacena/').data if a['id'] == plato['id'])
+        self.assertEqual(datos['fibra'], 11)
