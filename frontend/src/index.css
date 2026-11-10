@@ -665,6 +665,15 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 .nf-float  { animation: nf-float 4s ease-in-out infinite; }
 .nf-enter  { animation: nf-fade-up 360ms var(--ease-out) both; }
 .nf-reveal { animation: nf-fade-up 220ms var(--ease-out) both; }
+.nf-sello {
+  background: #000;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
 .nf-fade   { animation: nf-fade-in 200ms ease both; }
 .nf-dot {
   width: 6px;
