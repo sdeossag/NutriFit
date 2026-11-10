@@ -299,18 +299,21 @@ def pendiente_plan(cal, metas):
     return '\n'.join(lineas)
 
 
-def calidad_semana(user, desde, hasta):
-    """Calidad día por día y lo que se repite en la semana, en una sola consulta.
-    Devuelve {'dias': {fecha: calidad_dia}, 'promedio', 'dias_con_dato', 'flojo', 'fuerte'}."""
+def _dias_con_calidad(user, desde, hasta):
+    """{fecha: calidad_dia} de un rango en una sola consulta."""
     from .models import Comida
     campos = ('fecha', 'calorias', 'procesamiento', *CAMPOS_CALIDAD)
     por_dia = {}
     for c in Comida.objects.filter(usuario=user, fecha__range=[desde, hasta]).only(*campos):
         por_dia.setdefault(c.fecha, []).append(c)
-    dias = {f: calidad_dia(cs, user) for f, cs in por_dia.items()}
-    validos = [d for d in dias.values() if d['puntaje'] is not None]
+    return {f: calidad_dia(cs, user) for f, cs in por_dia.items()}
+
+
+def _patron(dias):
+    """Promedio, lo más flojo y lo mejor de un grupo de días (lista de calidad_dia)."""
+    validos = [d for d in dias if d['puntaje'] is not None]
     if not validos:
-        return {'dias': dias, 'promedio': None, 'dias_con_dato': 0, 'flojo': None, 'fuerte': None}
+        return {'promedio': None, 'dias_con_dato': 0, 'flojo': None, 'fuerte': None}
 
     # Lo que más puntos quitó en promedio (y lo que mejor fue), con su valor diario típico
     perdida, valores = {}, {}
@@ -321,6 +324,9 @@ def calidad_semana(user, desde, hasta):
                 valores.setdefault(c['clave'], []).append(c['valor'])
     nombres = {clave: (nombre, unidad) for clave, nombre, _, unidad, _ in COMPONENTES}
 
+    def fraccion(clave):   # parte de los puntos que se perdió en promedio
+        return sum(perdida[clave]) / len(perdida[clave])
+
     def resumen(clave):
         vals = valores[clave]
         nombre, unidad = nombres[clave]
@@ -330,19 +336,100 @@ def calidad_semana(user, desde, hasta):
         return {'clave': clave, 'nombre': nombre, 'promedio_dia': valor,
                 'cumplido': round(1 - fraccion(clave), 2)}
 
-    def fraccion(clave):   # parte de los puntos que se perdió en promedio
-        return sum(perdida[clave]) / len(perdida[clave])
     maximos = {clave: maximo for clave, _, maximo, _, _ in COMPONENTES}
     # Lo más flojo: lo que más puntos quitó (frutas y verduras pesa más que la grasa saturada)
     flojo_k = max(perdida, key=lambda k: fraccion(k) * maximos[k])
     fuerte_k = min(perdida, key=lambda k: (fraccion(k), -maximos[k]))
-    flojo = resumen(flojo_k) if fraccion(flojo_k) >= 0.25 else None
-    fuerte = resumen(fuerte_k) if fraccion(fuerte_k) <= 0.1 else None
     return {
-        'dias': dias,
         'promedio': round(sum(d['puntaje'] for d in validos) / len(validos)),
         'dias_con_dato': len(validos),
-        'flojo': flojo, 'fuerte': fuerte,
+        'flojo': resumen(flojo_k) if fraccion(flojo_k) >= 0.25 else None,
+        'fuerte': resumen(fuerte_k) if fraccion(fuerte_k) <= 0.1 else None,
+    }
+
+
+def calidad_semana(user, desde, hasta):
+    """Calidad día por día y lo que se repite en el rango, en una sola consulta.
+    Devuelve {'dias': {fecha: calidad_dia}, 'promedio', 'dias_con_dato', 'flojo', 'fuerte'}."""
+    dias = _dias_con_calidad(user, desde, hasta)
+    return {'dias': dias, **_patron(list(dias.values()))}
+
+
+# ── Progreso: hábitos de la semana y tendencia ───────────────────────────
+
+HABITOS = ('frutas_verduras', 'fibra', 'azucar', 'sodio')
+
+CONSEJO_SEMANA = {
+    'frutas_verduras': 'Fruta en la merienda y verdura en el almuerzo y la cena: así se llega a las 5 porciones sin pensarlo.',
+    'fibra':           'Fríjoles o lentejas 3 veces por semana y avena en el desayuno suben la fibra sin esfuerzo.',
+    'azucar':          'El cambio que más rinde: bebidas sin azúcar. Agua, café o aromática en vez de gaseosa o jugo de caja.',
+    'sodio':           'Menos embutidos, caldos en cubo y paquetes, y probar la comida antes de echarle sal.',
+    'grasa_sat':       'Pollo, pescado, huevo o fríjoles en vez de embutidos y fritos bajan la grasa saturada.',
+    'ultraprocesados': 'Cambia un paquete al día por fruta, maní o yogur natural. Comida de verdad, casi sin esfuerzo.',
+}
+
+
+def _habitos(dias, metas):
+    """Promedio diario de cada hábito (solo días con ese dato) contra su meta."""
+    salida = []
+    for clave in HABITOS:
+        vals = [c['valor'] for d in dias for c in d['componentes'] if c['clave'] == clave and not c['sin_dato']]
+        nombre, unidad, tipo = next((n, u, t) for k, n, _, u, t in COMPONENTES if k == clave)
+        salida.append({
+            'clave': clave, 'nombre': nombre, 'unidad': unidad, 'tipo': tipo, 'meta': metas[clave],
+            'valor': round(sum(vals) / len(vals), 1) if vals else None,
+        })
+    return salida
+
+
+def tendencia(user, hoy, semanas=4):
+    """La calidad en Progreso: esta semana día por día (lunes a domingo), sus
+    hábitos contra la semana pasada y el promedio de las últimas semanas."""
+    from datetime import timedelta
+    lunes = hoy - timedelta(days=hoy.weekday())
+    inicio = lunes - timedelta(weeks=semanas - 1)
+    dias = _dias_con_calidad(user, inicio, hoy)
+    metas = metas_calidad(user)
+
+    def de_semana(desde):
+        return [(desde + timedelta(days=i), dias.get(desde + timedelta(days=i))) for i in range(7)]
+
+    actual = de_semana(lunes)
+    anterior = de_semana(lunes - timedelta(days=7))
+    # Los hábitos se promedian con días cerrados: el de hoy va a medias.
+    # El lunes, sin días cerrados todavía, se usa lo que va de hoy.
+    cerrados = [d for f, d in actual if d and f < hoy] or [d for f, d in actual if d]
+    patron = _patron([d for _, d in actual if d])
+    # Consejo y "lo mejor" con los mismos días que los hábitos, para que los números cuadren
+    patron_cerrados = _patron(cerrados)
+    previo = _patron([d for _, d in anterior if d])
+    habitos = _habitos(cerrados, metas)
+    for h, h_ant in zip(habitos, _habitos([d for _, d in anterior if d], metas)):
+        h['anterior'] = h_ant['valor']
+
+    nivel = next((n for n in NIVELES if patron['promedio'] is not None and patron['promedio'] >= n[0]), None)
+    flojo = patron_cerrados['flojo']
+    return {
+        'dias': [{
+            'fecha': f.isoformat(), 'dia_sem': f.weekday(), 'futuro': f > hoy,
+            'puntaje': d['puntaje'] if d else None,
+            'nivel': d['nivel'] if d else None,
+        } for f, d in actual],
+        'promedio': patron['promedio'],
+        'nivel': nivel[1] if nivel else None,
+        'nivel_texto': nivel[2] if nivel else None,
+        'dias_con_dato': patron['dias_con_dato'],
+        'anterior': previo['promedio'],
+        'habitos': habitos,
+        'flojo': flojo,
+        'fuerte': patron_cerrados['fuerte'],
+        'consejo': CONSEJO_SEMANA[flojo['clave']] if flojo else None,
+        'semanas': [{
+            'inicio': (inicio + timedelta(weeks=i)).isoformat(),
+            **{k: v for k, v in _patron([d for _, d in de_semana(inicio + timedelta(weeks=i)) if d]).items()
+               if k in ('promedio', 'dias_con_dato')},
+        } for i in range(semanas)],
+        'hay_comidas': any(d for _, d in actual),
     }
 
 

@@ -1689,3 +1689,60 @@ class BruceNutricionistaTests(Base):
         resumen = next(p for p in pendientes(self.user, ahora) if p[0] == 'resumen')
         self.assertIn('Calidad de la semana', resumen[3])
         self.assertIn('frutas y verduras', resumen[3])
+
+
+class TendenciaCalidadTests(Base):
+    """Fase 5: calidad de la semana y de las últimas semanas en Progreso."""
+
+    def setUp(self):
+        super().setUp()
+        self.user.meta_calorias = 2000
+        self.user.save(update_fields=['meta_calorias'])
+
+    def comida(self, fecha, bueno=True):
+        datos = (dict(frutas_verduras=4, fibra=20, azucar=5, sodio=900, grasa_sat=8, procesamiento=1) if bueno
+                 else dict(frutas_verduras=0, fibra=3, azucar=60, sodio=2500, grasa_sat=30, procesamiento=3))
+        return Comida.objects.create(usuario=self.user, nombre='x', calorias=1500, fecha=fecha, **datos)
+
+    def tendencia(self):
+        from .calidad import tendencia
+        return tendencia(self.user, HOY)
+
+    def test_semana_vacia(self):
+        t = self.tendencia()
+        self.assertFalse(t['hay_comidas'])
+        self.assertIsNone(t['promedio'])
+        self.assertEqual(len(t['dias']), 7)
+        self.assertEqual([d['futuro'] for d in t['dias']], [False, False, True, True, True, True, True])  # martes
+        self.assertEqual(len(t['semanas']), 4)
+
+    def test_habitos_con_dias_cerrados_y_comparacion_con_la_semana_pasada(self):
+        lunes = HOY - timedelta(days=1)
+        self.comida(lunes, bueno=True)
+        self.comida(HOY, bueno=False)                     # hoy va a medias: no cuenta en los hábitos
+        self.comida(lunes - timedelta(days=7), bueno=False)
+        t = self.tendencia()
+        self.assertEqual(t['dias_con_dato'], 2)
+        self.assertEqual(t['dias'][0]['nivel'], 'excelente')
+        self.assertEqual(t['dias'][1]['nivel'], 'por_mejorar')
+        frutas = next(h for h in t['habitos'] if h['clave'] == 'frutas_verduras')
+        self.assertEqual((frutas['valor'], frutas['anterior'], frutas['meta']), (4, 0, 5))
+        self.assertLess(t['anterior'], t['promedio'])
+        self.assertEqual([s['dias_con_dato'] for s in t['semanas']], [0, 0, 1, 2])   # de la más vieja a esta
+        # Consejo y "lo mejor" salen de los días cerrados (el lunes fue excelente): nada que corregir
+        self.assertIsNone(t['consejo'])
+        self.assertTrue(t['fuerte'])
+
+    def test_el_lunes_usa_lo_que_va_de_hoy(self):
+        from .calidad import tendencia
+        lunes = HOY - timedelta(days=1)
+        self.comida(lunes, bueno=True)
+        t = tendencia(self.user, lunes)
+        self.assertEqual(next(h for h in t['habitos'] if h['clave'] == 'fibra')['valor'], 20)
+
+    def test_progreso_completo_trae_la_calidad(self):
+        self.comida(HOY)
+        with en(HOY):
+            r = self.api.get('/api/progreso-completo/')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.data['calidad']['dias_con_dato'], 1)
