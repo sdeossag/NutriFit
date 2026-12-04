@@ -15,6 +15,7 @@ import { toast } from '../lib/toast'
 import { haptic, useEntrada, project, rubberband, velocityFrom, prefersReducedMotion } from '../lib/motion'
 import { BibliotecaSheet, GenerarSheet } from '../components/GymExtras'
 import bruceGym from '../assets/bruce-tuxedo-determinado.webp'
+import { limpiarNumero } from '../lib/numeros'
 
 // Fecha local (no UTC): en Colombia, después de las 7 pm toISOString ya da mañana
 const fechaLocal = (d = new Date()) => d.toLocaleDateString('en-CA')
@@ -999,7 +1000,7 @@ function ListaSeries({ series, onCambiar, color, activa, previo }) {
                         tabIndex={open ? tab : -1}
                         value={serie.peso}
                         placeholder='0'
-                        onChange={e => cambiar(i, 'peso', e.target.value)}
+                        onChange={e => cambiar(i, 'peso', limpiarNumero(e.target.value, 2))}
                         style={{ '--tint': color, minHeight: '42px', padding: '9px 12px' }}
                       />
                     </label>
@@ -1012,7 +1013,7 @@ function ListaSeries({ series, onCambiar, color, activa, previo }) {
                         tabIndex={open ? tab : -1}
                         value={serie.reps}
                         placeholder='0'
-                        onChange={e => cambiar(i, 'reps', e.target.value)}
+                        onChange={e => cambiar(i, 'reps', limpiarNumero(e.target.value, 0))}
                         onKeyDown={e => { if (e.key === 'Enter') { e.currentTarget.blur(); setAbierta(null) } }}
                         style={{ '--tint': color, minHeight: '42px', padding: '9px 12px' }}
                       />

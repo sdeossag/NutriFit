@@ -16,6 +16,7 @@ import PlanBruce from '../components/PlanBruce'
 import { haptic, useEntrada } from '../lib/motion'
 import { fotoABase64 } from '../lib/imagen'
 import bruceFace from '../assets/bruce-face.webp'
+import { limpiarNumero } from '../lib/numeros'
 
 const hoyISO = () => new Date().toLocaleDateString('en-CA')
 const colorConfianza = { alta: 'var(--green)', media: 'var(--orange)', baja: 'var(--red)' }
@@ -89,11 +90,11 @@ function CamposMacros({ valores, onCambio, campos = CAMPOS_MACROS, opcional = fa
         <label key={f.key} style={{ position: 'relative', display: 'block' }}>
           <span className='nf-caption' style={{ display: 'block', margin: '0 0 4px 4px', fontWeight: 600 }}>{f.label}</span>
           <input
-            type='number' inputMode={f.mode}
+            type='text' inputMode={f.mode} autoComplete='off'
             className='nf-input nf-num'
             value={valores[f.key] ?? ''}
             placeholder={opcional ? 'Sin dato' : undefined}
-            onChange={e => onCambio(f.key, e.target.value)}
+            onChange={e => onCambio(f.key, limpiarNumero(e.target.value, f.mode === 'decimal' ? 1 : 0))}
             onFocus={e => e.target.select()}
             style={{ paddingRight: '44px' }}
           />
@@ -719,10 +720,10 @@ export default function FoodScreen({ screen }) {
       const actualizado = await editarAlacena(formEditar.id, {
         nombre:      formEditar.nombre,
         descripcion: formEditar.descripcion,
-        calorias:    parseInt(formEditar.calorias)   || 0,
-        proteina:    parseFloat(formEditar.proteina) || 0,
-        carbos:      parseFloat(formEditar.carbos)   || 0,
-        grasas:      parseFloat(formEditar.grasas)   || 0,
+        calorias:    Math.round(aNumero(formEditar.calorias, 0)),
+        proteina:    aNumero(formEditar.proteina),
+        carbos:      aNumero(formEditar.carbos),
+        grasas:      aNumero(formEditar.grasas),
         fibra:       aOpcional(formEditar.fibra),
         azucar:      aOpcional(formEditar.azucar),
         sodio:       aOpcional(formEditar.sodio, 0),

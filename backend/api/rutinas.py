@@ -66,6 +66,14 @@ def _texto(valor, largo, por_defecto=''):
     return str(valor if valor not in (None, '') else por_defecto).strip()[:largo]
 
 
+DECIMAL_CON_COMA = re.compile(r'(?<=\d),(?=\d)')
+
+
+def peso_con_punto(texto):
+    """El peso escrito a mano ("12,5 kg") queda con punto, como el resto de la app."""
+    return DECIMAL_CON_COMA.sub('.', texto)
+
+
 def limpiar_ejercicios(lista):
     """Valida la lista de ejercicios de una rutina. Devuelve (lista, error)."""
     if not isinstance(lista, list) or len(lista) > MAX_EJERCICIOS:
@@ -84,7 +92,7 @@ def limpiar_ejercicios(lista):
             'musculo': _texto(e.get('musculo'), 100),
             'series':  min(max(series, 1), 50),
             'reps':    _texto(e.get('reps'), 50, '10'),
-            'peso':    _texto(e.get('peso'), 50, '—'),
+            'peso':    peso_con_punto(_texto(e.get('peso'), 50, '—')),
         }
         if e.get('custom'):
             item['custom'] = True
