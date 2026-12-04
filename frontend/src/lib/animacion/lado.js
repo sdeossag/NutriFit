@@ -187,10 +187,11 @@ const CADERA = [0, 505]
 const HOMBRO = [0, 200]
 const CODO = [0, 398]
 export const MANO = [0, 618]
+export const PUNTA = [82, 1000]   // bola del pie: el pivote al subir los talones
 const L_PIERNA = 218, L_MUSLO = 235, L_BRAZO = 198, L_ANTEBRAZO = 220
 
 // Reposo: el brazo cuelga un poco adelantado y el codo apenas flexionado
-export const REPOSO = { pierna: 0, muslo: 0, tronco: 0, brazo: -5, antebrazo: -12 }
+export const REPOSO = { pierna: 0, muslo: 0, tronco: 0, brazo: -5, antebrazo: -12, pie: 0 }
 
 // Ángulo de un segmento que en reposo apunta hacia arriba (pierna, muslo, tronco)
 const anguloArriba = ([x, y]) => grados(Math.atan2(x, -y))
@@ -220,32 +221,70 @@ function resolver(agarre, base) {
 
 const lerp = (a, b, p) => a + (b - a) * p
 const lerpPunto = (a, b, p) => [lerp(a[0], b[0], p), lerp(a[1], b[1], p)]
+// Un punto de la pose ({ desde: { cadera: [x, y] }, hasta: … }) en el instante p
+const puntoEn = (anim, clave, p) => {
+  const a = anim.desde?.[clave]
+  return a ? lerpPunto(a, anim.hasta?.[clave] ?? a, p) : null
+}
+
+// Una pierna que cuelga de la cadera: por ángulos, o con el pie apoyado en
+// `tobillo` (o en la bola del pie, `punta`, con el pie girado `pie`) y la
+// rodilla resuelta entre los dos
+function pierna(cadera, ang, apoyo, lado) {
+  let tobillo, rodilla
+  if (apoyo) {
+    tobillo = apoyo
+    rodilla = dosHuesos(tobillo, cadera, L_PIERNA, L_MUSLO, lado)
+    ang.pierna = anguloArriba(resta(rodilla, tobillo))
+    ang.muslo = anguloArriba(resta(cadera, rodilla))
+  } else {
+    rodilla = resta(cadera, R(ang.muslo, resta(CADERA, RODILLA)))
+    tobillo = resta(rodilla, R(ang.pierna, resta(RODILLA, TOBILLO)))
+  }
+  return { tobillo, rodilla }
+}
+const desdePunta = (punta, pie) => suma(punta, R(pie, resta(TOBILLO, PUNTA)))
 
 /**
  * Pose de una animación en el instante p (0 = desde, 1 = hasta).
- * anim: { desde, hasta, fijo?: { hombro: [x, y] }, agarre?: { desde, hasta, codo?: 1 | -1 } }
+ * anim: {
+ *   desde, hasta: ángulos (REPOSO) y, según la raíz, puntos del mundo,
+ *   raiz: 'tobillo' (de pie; desde.tobillo opcional) | 'punta' (sobre la bola
+ *     del pie, desde.punta opcional: puntillas, flexiones) | 'cadera'
+ *     (desde.cadera; con desde.tobillo los pies quedan apoyados),
+ *   fijo?: { hombro: [x, y] }   (apoyado en un banco o en el suelo),
+ *   agarre?: { desde, hasta, codo?: 1 | -1 },
+ *   otra?: { desde, hasta, delante?, rodilla? }   (la otra pierna: ángulos o tobillo/punta),
+ * }
  * (codo -1 dobla el codo hacia el otro lado: barra al frente con los codos altos).
  * Devuelve las transformaciones de cada pieza y los puntos útiles (mano,
- * hombro, cadera) para dibujar la pesa, el banco o la polea.
+ * hombro, cadera, tobillos) para dibujar la pesa, el banco o la polea.
  */
 export function posar(anim, p) {
   const A = { ...REPOSO, ...anim.desde }, B = { ...REPOSO, ...anim.desde, ...anim.hasta }
   const ang = Object.fromEntries(Object.keys(REPOSO).map((k) => [k, lerp(A[k], B[k], p)]))
-  const tobillo = TOBILLO
-  let rodilla, cadera, hombro
+  const raiz = anim.raiz ?? 'tobillo'
+  let tobillo, rodilla, cadera, hombro
 
-  if (anim.fijo?.hombro) {
-    // El hombro no se mueve (apoyado en un banco o en el suelo): la cadera sale
-    // del ángulo del tronco y la rodilla se resuelve entre tobillo y cadera.
-    hombro = anim.fijo.hombro
-    cadera = resta(hombro, R(ang.tronco, resta(HOMBRO, CADERA)))
-    rodilla = dosHuesos(tobillo, cadera, L_PIERNA, L_MUSLO, 1)
-    ang.pierna = anguloArriba(resta(rodilla, tobillo))
-    ang.muslo = anguloArriba(resta(cadera, rodilla))
-  } else {
-    rodilla = suma(tobillo, R(ang.pierna, resta(RODILLA, tobillo)))
-    cadera = suma(rodilla, R(ang.muslo, resta(CADERA, RODILLA)))
+  if (raiz === 'cadera') {
+    cadera = puntoEn(anim, 'cadera', p)
+    ;({ tobillo, rodilla } = pierna(cadera, ang, puntoEn(anim, 'tobillo', p), anim.rodilla ?? 1))
     hombro = suma(cadera, R(ang.tronco, resta(HOMBRO, CADERA)))
+  } else {
+    tobillo = raiz === 'punta' ? desdePunta(puntoEn(anim, 'punta', p) ?? PUNTA, ang.pie) : puntoEn(anim, 'tobillo', p) ?? TOBILLO
+    if (anim.fijo?.hombro) {
+      // El hombro no se mueve (apoyado en un banco o en el suelo): la cadera sale
+      // del ángulo del tronco y la rodilla se resuelve entre tobillo y cadera.
+      hombro = anim.fijo.hombro
+      cadera = resta(hombro, R(ang.tronco, resta(HOMBRO, CADERA)))
+      rodilla = dosHuesos(tobillo, cadera, L_PIERNA, L_MUSLO, 1)
+      ang.pierna = anguloArriba(resta(rodilla, tobillo))
+      ang.muslo = anguloArriba(resta(cadera, rodilla))
+    } else {
+      rodilla = suma(tobillo, R(ang.pierna, resta(RODILLA, TOBILLO)))
+      cadera = suma(rodilla, R(ang.muslo, resta(CADERA, RODILLA)))
+      hombro = suma(cadera, R(ang.tronco, resta(HOMBRO, CADERA)))
+    }
   }
 
   let codo, mano
@@ -263,31 +302,48 @@ export function posar(anim, p) {
 
   // Cada pieza gira `a` en su articulación (`local`) y queda en `mundo`
   const marcos = {
-    pie: [TOBILLO, 0, TOBILLO],
+    pie: [tobillo, ang.pie, TOBILLO],
     pierna: [tobillo, ang.pierna, TOBILLO],
     muslo: [rodilla, ang.muslo, RODILLA],
     tronco: [cadera, ang.tronco, CADERA],
     brazo: [hombro, ang.brazo, HOMBRO],
     antebrazo: [codo, ang.antebrazo, CODO],
   }
+
+  // La otra pierna cuelga de la misma cadera
+  let tobillo2 = null
+  if (anim.otra) {
+    const O = { pierna: 0, muslo: 0, pie: 0, ...anim.otra.desde }, P = { ...O, ...anim.otra.hasta }
+    const a2 = { pierna: lerp(O.pierna, P.pierna, p), muslo: lerp(O.muslo, P.muslo, p), pie: lerp(O.pie, P.pie, p) }
+    const punta2 = puntoEn(anim.otra, 'punta', p)
+    const apoyo = punta2 ? desdePunta(punta2, a2.pie) : puntoEn(anim.otra, 'tobillo', p)
+    const r = pierna(cadera, a2, apoyo, anim.otra.rodilla ?? 1)
+    tobillo2 = r.tobillo
+    marcos.pie2 = [r.tobillo, a2.pie, TOBILLO]
+    marcos.pierna2 = [r.tobillo, a2.pierna, TOBILLO]
+    marcos.muslo2 = [r.rodilla, a2.muslo, RODILLA]
+  }
+
   const t = ([mundo, a, local]) => `translate(${mundo[0].toFixed(1)} ${mundo[1].toFixed(1)}) rotate(${a.toFixed(2)}) translate(${-local[0]} ${-local[1]})`
   return {
-    ...Object.fromEntries(ORDEN.map((k) => [k, k === 'pie' ? '' : t(marcos[k])])),
+    ...Object.fromEntries(Object.entries(marcos).map(([k, m]) => [k, t(m)])),
     marcos, angulos: ang,
-    mano, hombro, cadera, rodilla,
+    mano, codo, hombro, cadera, rodilla, tobillo, tobillo2,
   }
 }
 
-const aMundo = ([mundo, a, local], punto) => suma(mundo, R(a, resta(punto, local)))
+/** Un punto en coordenadas de una pieza, en el mundo. */
+export const aMundo = ([mundo, a, local], punto) => suma(mundo, R(a, resta(punto, local)))
 
 /** Caja de la figura en una pose (para encuadrar la animación). */
 export function cajaPose(piezas, pose) {
   let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
-  for (const nombre of ORDEN) {
-    const extra = nombre === 'tronco' && piezas.tronco.cola ? [piezas.tronco.cola] : []
-    for (const forma of [...piezas[nombre].formas, ...extra]) {
+  for (const [nombre, marco] of Object.entries(pose.marcos)) {
+    const pz = piezas[nombre.replace('2', '')]
+    const extra = nombre === 'tronco' && pz.cola ? [pz.cola] : []
+    for (const forma of [...pz.formas, ...extra]) {
       for (const pt of forma.pts) {
-        const [x, y] = aMundo(pose.marcos[nombre], pt)
+        const [x, y] = aMundo(marco, pt)
         x1 = Math.min(x1, x); y1 = Math.min(y1, y); x2 = Math.max(x2, x); y2 = Math.max(y2, y)
       }
     }
