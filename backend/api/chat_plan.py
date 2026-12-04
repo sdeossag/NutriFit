@@ -322,6 +322,8 @@ def resumen(acciones):
             partes.append(f"Te cambié {a['antes']} por {a['comida']['nombre']} ({round(a['comida']['calorias'])} kcal).")
         elif a['tipo'] == 'plan_armado':
             partes.append(f"Listo el plan de {dia}: {len(a['comidas'])} comidas, {round(a['calorias'])} kcal en total.")
+        elif a['tipo'] == 'ejercicio':
+            partes.append(f"Mira abajo cómo se hace {a['nombre']}: los pasos, los errores comunes y los músculos.")
     plan = any(a['tipo'] in ('comida_cambiada', 'plan_armado') for a in acciones)
     return ' '.join(partes) + (' Míralo abajo.' if plan else '')
 

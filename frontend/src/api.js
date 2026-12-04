@@ -242,6 +242,7 @@ export const crearEjercicio    = (data)     => post('/ejercicios/', data)
 export const editarEjercicio   = (id, data) => patch(`/ejercicios/${id}/`, data)
 export const eliminarEjercicio = (id)       => del_(`/ejercicios/${id}/`)
 export const getCatalogo       = ()         => get('/ejercicios/catalogo/')
+export const getTecnica        = ()         => get('/ejercicios/tecnica/')
 export const detectarMusculos  = (nombre)   => post('/ejercicios/musculos/', { nombre })
 export const generarRutina     = (datos)    => post('/rutinas/generar/', datos)
 

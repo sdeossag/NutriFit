@@ -50,6 +50,7 @@ urlpatterns = [
     path('ejercicios/',                 ejercicios.ejercicios,        name='ejercicios'),
     path('ejercicios/<int:pk>/',        ejercicios.ejercicio_detalle, name='ejercicio-detalle'),
     path('ejercicios/catalogo/',        ejercicios.catalogo_view,     name='ejercicios-catalogo'),
+    path('ejercicios/tecnica/',         ejercicios.tecnica_view,      name='ejercicios-tecnica'),
     path('ejercicios/musculos/',        ejercicios.detectar_musculos, name='ejercicios-musculos'),
     path('rutinas/<int:pk>/',           rutinas.rutina_detalle,       name='rutina-detalle'),
     path('logros/',                     logros.logros,                name='logros'),

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import {
   IconArrowUp, IconChevronLeft, IconTrash, IconEdit, IconChevronRight, IconArrowBackUp, IconToolsKitchen2,
-  IconThumbUp, IconThumbUpFilled, IconThumbDown, IconThumbDownFilled, IconBrain, IconDroplet, IconCheck,
+  IconThumbUp, IconThumbUpFilled, IconThumbDown, IconThumbDownFilled, IconBrain, IconDroplet, IconCheck, IconBarbell,
 } from '@tabler/icons-react'
 import {
   getSesionesChatBruce, crearSesionChat, getSesionChat,
@@ -10,6 +10,8 @@ import {
 } from '../api'
 import { toast } from '../lib/toast'
 import { haptic } from '../lib/motion'
+import { FichaSheet } from '../components/Ficha'
+import { precargarFicha } from '../lib/ficha'
 import bruceFace        from '../assets/bruce-face.webp'
 import bruceTuxedo      from '../assets/bruce-tuxedo.webp'
 import bruceMuyfeliz    from '../assets/bruce-tuxedo-muyfeliz.webp'
@@ -137,6 +139,33 @@ function Registro({ accion }) {
   )
 }
 
+// Le preguntaron cómo se hace un ejercicio: su ficha, a un toque
+function FichaAccion({ accion, sexo }) {
+  const [abierta, setAbierta] = useState(false)
+  return (
+    <>
+      <button
+        onClick={() => setAbierta(true)}
+        onPointerDown={() => { precargarFicha().catch(() => {}) }}
+        className='nf-press'
+        style={{
+          marginTop: '6px', marginLeft: '36px', borderRadius: '18px', padding: '12px 12px 12px 14px',
+          background: 'var(--surface-2)', boxShadow: 'inset 0 0 0 0.5px var(--separator)',
+          display: 'flex', alignItems: 'center', gap: '12px', width: 'calc(100% - 36px)', maxWidth: '320px', textAlign: 'left',
+        }}
+      >
+        <span className='nf-row-icon' aria-hidden='true'><IconBarbell size={18} /></span>
+        <span style={{ flex: 1, minWidth: 0 }}>
+          <span className='nf-headline' style={{ display: 'block' }}>{accion.nombre}</span>
+          <span className='nf-footnote' style={{ display: 'block' }}>Cómo se hace, paso a paso</span>
+        </span>
+        <IconChevronRight size={18} color='var(--label-3)' aria-hidden='true' />
+      </button>
+      <FichaSheet open={abierta} onClose={() => setAbierta(false)} id={accion.id} nombre={accion.nombre} sexo={sexo} />
+    </>
+  )
+}
+
 function Accion({ accion }) {
   const [estado, setEstado] = useState('hecho')   // hecho | deshaciendo | deshecho
   const dia = accion.dia === 'manana' ? 'mañana' : 'hoy'
@@ -237,7 +266,7 @@ function Valorar({ msg }) {
 }
 
 // ── Burbuja ───────────────────────────────────────────────────────────────
-function Mensaje({ msg, agrupado, animar }) {
+function Mensaje({ msg, agrupado, animar, sexo }) {
   const esBruce = msg.rol === 'bruce'
   return (
     <div
@@ -281,7 +310,8 @@ function Mensaje({ msg, agrupado, animar }) {
     {esBruce && (msg.acciones ?? []).map((a, i) => (
       a.tipo?.startsWith('memoria') ? <Recuerdo key={i} accion={a} />
         : a.tipo?.endsWith('_registrada') ? <Registro key={i} accion={a} />
-          : <Accion key={i} accion={a} />
+          : a.tipo === 'ejercicio' ? <FichaAccion key={i} accion={a} sexo={sexo} />
+            : <Accion key={i} accion={a} />
     ))}
     {esBruce && <Valorar msg={msg} />}
     </div>
@@ -391,7 +421,7 @@ function ListaSesiones({ sesiones, onSeleccionar, onNueva, onEliminar, cargando,
 }
 
 // ── Conversación ──────────────────────────────────────────────────────────
-function Conversacion({ sesionId, onVolver, tecladoAbierto }) {
+function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
   const [mensajes,  setMensajes]  = useState([])
   const [input,     setInput]     = useState('')
   const [enviando,  setEnviando]  = useState(false)
@@ -510,7 +540,7 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto }) {
         )}
 
         {mensajes.map((m, i) => (
-          <Mensaje key={m._key ?? m.id} msg={m} agrupado={i > 0 && mensajes[i - 1].rol === m.rol} animar={!!m._nuevo} />
+          <Mensaje key={m._key ?? m.id} msg={m} agrupado={i > 0 && mensajes[i - 1].rol === m.rol} animar={!!m._nuevo} sexo={sexo} />
         ))}
         {enviando && <Escribiendo />}
       </div>
@@ -567,7 +597,7 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto }) {
 }
 
 // ── BruceChatScreen ───────────────────────────────────────────────────────
-export default function BruceChatScreen({ screen, tecladoAbierto }) {
+export default function BruceChatScreen({ screen, tecladoAbierto, sexo }) {
   const [sesiones,     setSesiones]     = useState([])
   const [sesionActiva, setSesionActiva] = useState(null)
   const [cargando,     setCargando]     = useState(true)
@@ -637,6 +667,7 @@ export default function BruceChatScreen({ screen, tecladoAbierto }) {
         sesionId={sesionActiva}
         onVolver={() => setSesionActiva(null)}
         tecladoAbierto={tecladoAbierto}
+        sexo={sexo}
       />
     )
   }

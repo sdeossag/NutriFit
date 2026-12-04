@@ -22,7 +22,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import calidad, chat_plan, estadisticas, mapa
+from . import calidad, catalogo, chat_plan, estadisticas, mapa, tecnica
 from .ejercicios import resolver_catalogo
 from .rutinas import foto_rutina
 from .models import (
@@ -1666,6 +1666,8 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
                 contenido += f"\n[Recordé: {a['texto']}]"
             elif a.get('tipo') == 'memoria_olvidada':
                 contenido += f"\n[Olvidé: {a['texto']}]"
+            elif a.get('tipo') == 'ejercicio':
+                contenido += f"\n[Le mostré la ficha de {a['nombre']}]"
         historial_groq.append({
             'role':    'user'      if m.rol == 'user' else 'assistant',
             'content': contenido,
@@ -1720,11 +1722,18 @@ Bruce: "Yo de fútbol solo sé morder el balón. De lo que sí sé: te faltan 40
 
 {contexto_dia}"""
 
+    # ¿Pregunta cómo se hace un ejercicio? Le llega la ficha (cuerpo, animación y
+    # pasos) debajo del mensaje, y Bruce solo resalta lo más importante.
+    acciones = []
+    ficha = tecnica.ejercicio_pedido(mensaje_usuario)
+    if ficha:
+        system_prompt += '\n\n' + tecnica.texto_bruce(ficha)
+        acciones.append({'tipo': 'ejercicio', 'id': ficha, 'nombre': catalogo.EJERCICIOS[ficha]['nombre']})
+
     messages = [{'role': 'system', 'content': system_prompt}]
     messages += historial_groq
     messages.append({'role': 'user', 'content': mensaje_usuario})
 
-    acciones = []
     try:
         respuesta_bruce, _ = chat_plan.conversar(user, messages, _groq_mensaje, acciones)
         # Red de seguridad por si igual se cuela un bloque <think>

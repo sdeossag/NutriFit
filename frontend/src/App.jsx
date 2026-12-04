@@ -197,7 +197,7 @@ export default function App() {
             <ProgressScreen t={t} screen={screen} />
           </div>
           <div hidden={!esChat} style={{ height: '100%' }}>
-            <BruceChatScreen screen={screen} tecladoAbierto={tecladoAbierto} />
+            <BruceChatScreen screen={screen} tecladoAbierto={tecladoAbierto} sexo={usuario?.sexo} />
           </div>
         </main>
 
