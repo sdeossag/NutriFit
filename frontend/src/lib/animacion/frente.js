@@ -120,12 +120,14 @@ const giroDeltoide = (h) => (h <= 90 ? Math.max(h, 0) * 0.4 : 36 + (h - 90) * 0.
 /**
  * Pose de los brazos: hombro = abducción (0 colgando, 90 en cruz, 180 arriba),
  * codo = flexión en el mismo plano (positivo hacia arriba). sube = cuánto se
- * elevan los hombros (encogimientos). Devuelve transformaciones y dónde quedan
- * las manos.
+ * elevan los hombros (encogimientos). solo: 'izq' o 'der' si se mueve un brazo.
+ * Devuelve transformaciones y dónde quedan las manos (y los hombros).
  */
-export function posarFrente(armado, { hombro = 0, codo = 0, sube = 0 }) {
+export function posarFrente(armado, pose, solo) {
   const out = { manos: {} }
   for (const lado of ['izq', 'der']) {
+    // Con `solo`, el otro brazo descansa colgando
+    const { hombro = 0, codo = 0, sube = 0 } = !solo || solo === lado ? pose : { hombro: 3, codo: 4 }
     const s = lado === 'izq' ? 1 : -1
     const a = armado.lados[lado]
     const elevar = sube ? `translate(0 ${-sube}) ` : ''
@@ -136,6 +138,7 @@ export function posarFrente(armado, { hombro = 0, codo = 0, sube = 0 }) {
     const mano = girar(girar(a.mano, a.codo, s * codo), a.hombro, s * hombro)
     out.manos[lado] = [mano[0], mano[1] - sube]
     out[lado + 'Codo'] = codoMundo
+    out[lado + 'Hombro'] = a.hombro
   }
   return out
 }

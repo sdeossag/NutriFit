@@ -7,7 +7,7 @@
 // requestAnimationFrame cambiando solo atributos transform, se pausa cuando no
 // se ve y, con "reducir movimiento", muestra el inicio y el final quietos.
 import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
-import { AIRE, BORDE, DE_PIEL, HOMBRE, MUJER, ORDEN, SURCO, cajaPose, curva, posar } from '../lib/animacion/lado'
+import { AIRE, BORDE, DE_PIEL, HOMBRE, MUJER, SURCO, aMundo, cajaPose, curva, posar } from '../lib/animacion/lado'
 import { armar, posarFrente } from '../lib/animacion/frente'
 import { enFase } from '../lib/animacion/ejercicios'
 import { MUSCULOS_PARTE, useTrazos } from '../lib/cuerpo/partes'
@@ -80,17 +80,57 @@ function PesaLado({ tipo }) {
     )
   }
   if (tipo === 'agarre') return <rect x={-30} y={-8} width={60} height={16} rx={8} fill={PESA} />
+  if (tipo === 'kettlebell') {
+    return (
+      <g fill={PESA}>
+        <path d='M -24 -6 C -24 -40 24 -40 24 -6' fill='none' stroke={PESA} strokeWidth={10} strokeLinecap='round' />
+        <circle cy={30} r={38} />
+      </g>
+    )
+  }
+  if (tipo === 'mango') return <g><circle r={22} fill={PESA} /><circle r={8} fill={FONDO} /></g>
+  if (tipo === 'rueda') return <g><circle r={56} fill={EQUIPO} stroke={PESA} strokeWidth={8} /><circle r={14} fill={PESA} /></g>
   return <g><circle r={30} fill={PESA} /><circle r={11} fill={FONDO} /></g>   // mancuerna, vista de punta
 }
 
-function Banco({ x1, x2, y }) {
-  return (
-    <g fill={EQUIPO} stroke={CONTORNO} strokeWidth={3}>
-      <rect x={x1 + 50} y={y + 30} width={26} height={1002 - y - 30} rx={6} />
-      <rect x={x2 - 80} y={y + 30} width={26} height={1002 - y - 30} rx={6} />
-      <rect x={x1} y={y} width={x2 - x1} height={34} rx={12} />
-    </g>
-  )
+// Equipo: en coordenadas del mundo, o de una pieza del cuerpo (`pieza`) para
+// que se mueva con ella (el rodillo de la extensión, la plataforma de la prensa)
+function Accesorio({ a }) {
+  const estilo = { fill: EQUIPO, stroke: CONTORNO, strokeWidth: 3 }
+  if (a.tipo === 'banco') {
+    const { x1, x2, y } = a
+    return (
+      <g {...estilo}>
+        <rect x={x1 + 50} y={y + 30} width={26} height={1002 - y - 30} rx={6} />
+        <rect x={x2 - 80} y={y + 30} width={26} height={1002 - y - 30} rx={6} />
+        <rect x={x1} y={y} width={x2 - x1} height={34} rx={12} />
+      </g>
+    )
+  }
+  if (a.tipo === 'tabla') {
+    // Una tabla acolchada de a a b (respaldo, asiento, atril), con poste opcional al suelo
+    const [ax, ay] = a.a, [bx, by] = a.b, g = a.grosor ?? 34
+    const largo = Math.hypot(bx - ax, by - ay), giro = (Math.atan2(by - ay, bx - ax) * 180) / Math.PI
+    return (
+      <g {...estilo}>
+        {a.poste && <rect x={a.poste[0] - 13} y={a.poste[1]} width={26} height={(a.suelo ?? 1002) - a.poste[1]} rx={6} />}
+        <rect x={0} y={-g / 2} width={largo} height={g} rx={Math.min(12, g / 2)} transform={`translate(${ax} ${ay}) rotate(${giro.toFixed(2)})`} />
+      </g>
+    )
+  }
+  if (a.tipo === 'caja') return <rect x={a.x1} y={a.y} width={a.x2 - a.x1} height={(a.suelo ?? 1002) - a.y} rx={10} {...estilo} />
+  if (a.tipo === 'rodillo') return <g {...estilo}><circle cx={a.c[0]} cy={a.c[1]} r={a.r ?? 30} /><circle cx={a.c[0]} cy={a.c[1]} r={7} fill={PESA} stroke='none' /></g>
+  if (a.tipo === 'barra') return <circle cx={a.c[0]} cy={a.c[1]} r={a.r ?? 16} fill={PESA} />
+  return null
+}
+
+// Puntos que ocupa un accesorio (para encuadrar), en sus coordenadas
+function puntosAccesorio(a) {
+  if (a.tipo === 'banco') return [[a.x1, a.y], [a.x2, 1002]]
+  if (a.tipo === 'caja') return [[a.x1, a.y], [a.x2, a.suelo ?? 1002]]
+  if (a.tipo === 'tabla') return [a.a, a.b, ...(a.poste ? [[a.poste[0], a.suelo ?? 1002]] : [])]
+  const r = a.r ?? 30
+  return [[a.c[0] - r, a.c[1] - r], [a.c[0] + r, a.c[1] + r]]
 }
 
 // ── De lado ──
@@ -135,12 +175,26 @@ const giroCola = (piezas, pose) => {
   return c ? `rotate(${(-pose.angulos.tronco * 0.85).toFixed(1)} ${c.pivote[0]} ${c.pivote[1]})` : ''
 }
 
+// La pierna de atrás se oscurece un poco: da profundidad sin otro color
+const OSCURO = 0.42
+const PIERNA = ['pie', 'pierna', 'muslo']
+const PIERNA2 = ['pie2', 'pierna2', 'muslo2']
+const sinDos = (n) => n.replace('2', '')
+
 function FiguraLado({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
   const piezas = sexo === 'F' ? MUJER : HOMBRE
   const uid = useId().replace(/:/g, '')
   const contenedor = useRef(null)
-  const refs = useRef({})
-  const { pesa, polea, accesorios = [] } = animacion
+  // Los nodos que mueve la animación (un objeto estable, no estado)
+  const [nodos] = useState(() => ({}))
+  const { pesa, polea, cable = 'mano', pesaGiro, accesorios = [], otra } = animacion
+
+  // Orden de pintado: la pierna de atrás, la de adelante, el tronco y el brazo
+  const [atras, orden] = useMemo(() => {
+    if (!otra) return [[], [...PIERNA, 'tronco', 'brazo', 'antebrazo']]
+    const [a, b] = otra.delante ? [PIERNA, PIERNA2] : [PIERNA2, PIERNA]
+    return [a, [...a, ...b, 'tronco', 'brazo', 'antebrazo']]
+  }, [otra])
 
   const viewBox = useMemo(() => {
     let c = { x1: Infinity, y1: Infinity, x2: -Infinity, y2: -Infinity }
@@ -148,8 +202,13 @@ function FiguraLado({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
       const pose = posar(animacion, p)
       c = unir(c, cajaPose(piezas, pose))
       if (pesa) c = crecer(c, pose.mano, pesa === 'barra' ? DISCO + 4 : 60)
+      for (const a of accesorios) {
+        for (const pt of puntosAccesorio(a)) {
+          const [x, y] = a.pieza ? aMundo(pose.marcos[a.pieza], pt) : pt
+          c = unir(c, { x1: x, y1: y, x2: x, y2: y })
+        }
+      }
     }
-    for (const a of accesorios) c = unir(c, { x1: a.x1, y1: a.y, x2: a.x2, y2: 1002 })
     if (polea) c = crecer(c, polea, 20)
     // Ni muy angosta ni muy plana: la tarjeta se ve pareja entre ejercicios
     const ancho = c.x2 - c.x1, minimo = (c.y2 - c.y1) * 0.62
@@ -158,44 +217,69 @@ function FiguraLado({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
   }, [animacion, piezas, pesa, polea, accesorios])
 
   const inicial = useMemo(() => posar(animacion, quieto ?? 0), [animacion, quieto])
+  const pesaEn = (pose) => `translate(${pose.mano[0].toFixed(1)} ${pose.mano[1].toFixed(1)})` +
+    (pesaGiro != null ? ` rotate(${(pose.angulos.antebrazo + pesaGiro).toFixed(1)})` : '')
+  const extremo = (pose) => pose[cable] ?? pose.mano
 
   const aplicar = useMemo(() => (p) => {
     const pose = posar(animacion, p)
-    for (const k of ORDEN) {
-      refs.current[`${k}:borde`]?.setAttribute('transform', pose[k])
-      refs.current[`${k}:relleno`]?.setAttribute('transform', pose[k])
+    const r = nodos
+    for (const k of orden) {
+      r[`${k}:borde`]?.setAttribute('transform', pose[k])
+      r[`${k}:relleno`]?.setAttribute('transform', pose[k])
+      r[`${k}:sombra`]?.setAttribute('transform', pose[k])
     }
-    refs.current.cola?.setAttribute('transform', giroCola(piezas, pose))
-    refs.current.pesa?.setAttribute('transform', `translate(${pose.mano[0].toFixed(1)} ${pose.mano[1].toFixed(1)})`)
-    if (refs.current.cable) {
-      refs.current.cable.setAttribute('x1', pose.mano[0].toFixed(1))
-      refs.current.cable.setAttribute('y1', pose.mano[1].toFixed(1))
+    accesorios.forEach((a, i) => { if (a.pieza) r[`acc${i}`]?.setAttribute('transform', pose[a.pieza]) })
+    r.cola?.setAttribute('transform', giroCola(piezas, pose))
+    r.pesa?.setAttribute('transform', pesaEn(pose))
+    if (r.cable) {
+      const [x, y] = extremo(pose)
+      r.cable.setAttribute('x1', x.toFixed(1))
+      r.cable.setAttribute('y1', y.toFixed(1))
     }
-  }, [animacion, piezas])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [animacion, piezas, orden, accesorios, nodos])
 
   const texto = useCiclo(contenedor, animacion.ritmo, aplicar, quieto)
   const [vx, , vw] = viewBox.split(' ').map(Number)
+  const ref = (clave) => (el) => { nodos[clave] = el }
+  const accesorio = (a, i) => (
+    <g key={'acc' + i} ref={ref(`acc${i}`)} transform={a.pieza ? inicial[a.pieza] : undefined}><Accesorio a={a} /></g>
+  )
 
   return (
     <div ref={contenedor}>
       <svg viewBox={viewBox} style={{ width: '100%', height: alto, display: 'block' }} role='img' aria-label={etiqueta}>
         <line x1={vx + 24} x2={vx + vw - 24} y1={1005} y2={1005} stroke={CONTORNO} strokeWidth={3} strokeLinecap='round' />
-        {accesorios.map((a, i) => (a.tipo === 'banco' ? <Banco key={i} {...a} /> : null))}
-        {['borde', 'relleno'].flatMap((pase) => ORDEN.map((n) => (
-          <g key={pase + n} transform={inicial[n]} ref={(el) => { refs.current[`${n}:${pase}`] = el }}>
-            <Pieza pz={piezas[n]} nombre={n} verdes={verdes} pase={pase} uid={uid}
-              refCola={(el) => { refs.current.cola = el }} giro={giroCola(piezas, inicial)} />
+        {accesorios.map((a, i) => (a.delante ? null : accesorio(a, i)))}
+        {orden.map((n) => (
+          <g key={'b' + n} transform={inicial[n]} ref={ref(`${n}:borde`)}>
+            <Pieza pz={piezas[sinDos(n)]} nombre={n} verdes={verdes} pase='borde' uid={uid} />
           </g>
-        )))}
+        ))}
+        {orden.map((n) => (
+          <g key={'r' + n}>
+            <g transform={inicial[n]} ref={ref(`${n}:relleno`)}>
+              <Pieza pz={piezas[sinDos(n)]} nombre={n} verdes={verdes} pase='relleno' uid={uid}
+                refCola={ref('cola')} giro={giroCola(piezas, inicial)} />
+            </g>
+            {atras.includes(n) && (
+              <g transform={inicial[n]} ref={ref(`${n}:sombra`)} fill={FONDO} fillOpacity={OSCURO}>
+                {piezas[sinDos(n)].formas.map((f, i) => <path key={i} d={curva(f.pts)} />)}
+              </g>
+            )}
+          </g>
+        ))}
+        {accesorios.map((a, i) => (a.delante ? accesorio(a, i) : null))}
         {polea && (
           <g>
-            <line ref={(el) => { refs.current.cable = el }} x1={inicial.mano[0]} y1={inicial.mano[1]} x2={polea[0]} y2={polea[1]}
+            <line ref={ref('cable')} x1={extremo(inicial)[0]} y1={extremo(inicial)[1]} x2={polea[0]} y2={polea[1]}
               stroke={PESA} strokeWidth={3} strokeOpacity={0.7} />
             <circle cx={polea[0]} cy={polea[1]} r={18} fill={EQUIPO} stroke={PESA} strokeWidth={4} />
           </g>
         )}
         {pesa && (
-          <g ref={(el) => { refs.current.pesa = el }} transform={`translate(${inicial.mano[0].toFixed(1)} ${inicial.mano[1].toFixed(1)})`}>
+          <g ref={ref('pesa')} transform={pesaEn(inicial)}>
             <PesaLado tipo={pesa} />
           </g>
         )}
@@ -241,17 +325,28 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
   const contenedor = useRef(null)
   const refs = useRef({})
   const armado = useMemo(() => (trazos ? armar(trazos[vistaNombre]) : null), [trazos, vistaNombre])
-  const { pesa, polea, colgado } = animacion
+  const { pesa, polea, colgado, solo } = animacion
 
   const poseEn = useMemo(() => (p) => {
     if (!armado) return null
     const A = { hombro: 0, codo: 0, sube: 0, ...animacion.desde }
     const B = { ...A, ...animacion.hasta }
-    const pose = posarFrente(armado, Object.fromEntries(Object.keys(A).map((k) => [k, A[k] + (B[k] - A[k]) * p])))
+    const pose = posarFrente(armado, Object.fromEntries(Object.keys(A).map((k) => [k, A[k] + (B[k] - A[k]) * p])), solo)
     // Colgado (dominadas): las manos quedan en la barra y el cuerpo sube y baja
-    pose.dy = colgado ? (posarFrente(armado, A).manos.izq[1] - pose.manos.izq[1]) : 0
+    pose.dy = colgado ? (posarFrente(armado, A, solo).manos.izq[1] - pose.manos.izq[1]) : 0
     return pose
-  }, [armado, animacion, colgado])
+  }, [armado, animacion, colgado, solo])
+
+  // Poleas sin barra: arriba de la mano que tira (jalón a una mano) o, en el
+  // cruce, en la prolongación del brazo al empezar
+  const poleas = useMemo(() => {
+    if (!armado || !polea || pesa === 'barra') return null
+    const p0 = poseEn(0)
+    return Object.fromEntries(['izq', 'der'].filter((l) => !solo || l === solo).map((l) => {
+      const [hx, hy] = p0[l + 'Hombro'], [mx, my] = p0.manos[l]
+      return [l, polea === 'lados' ? [hx + (mx - hx) * 1.5, hy + (my - hy) * 1.5] : [mx, my - 360]]
+    }))
+  }, [armado, polea, pesa, solo, poseEn])
 
   const viewBox = useMemo(() => {
     if (!armado) return null
@@ -266,9 +361,10 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
         c = unir(c, { x1: b.x1 - 20, y1: b.y + pose.dy - 80, x2: b.x2 + 20, y2: b.y + pose.dy + 80 })
       }
     }
-    if (polea) c.y1 -= 120
+    if (polea && pesa === 'barra') c.y1 -= 120
+    for (const pt of Object.values(poleas ?? {})) c = crecer(c, pt, 24)
     return aViewBox(c, 20)
-  }, [armado, trazos, vistaNombre, poseEn, pesa, polea])
+  }, [armado, trazos, vistaNombre, poseEn, pesa, polea, poleas])
 
   const aplicar = useMemo(() => (p) => {
     const pose = poseEn(p)
@@ -279,6 +375,10 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
       r[lado + 'Brazo']?.setAttribute('transform', pose[lado + 'Brazo'])
       r[lado + 'Antebrazo']?.setAttribute('transform', pose[lado + 'Antebrazo'])
       r[lado + 'Deltoide']?.setAttribute('transform', pose[lado + 'Deltoide'])
+      if (r[lado + 'Cable']) {
+        r[lado + 'Cable'].setAttribute('x2', pose.manos[lado][0].toFixed(1))
+        r[lado + 'Cable'].setAttribute('y2', (pose.manos[lado][1] + pose.dy).toFixed(1))
+      }
     }
     if (r.barra) {
       const b = barraEntre(pose.manos.izq, pose.manos.der)
@@ -305,6 +405,13 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
           <line ref={(el) => { refs.current.cable = el }} x1={(barra.x1 + barra.x2) / 2} x2={(barra.x1 + barra.x2) / 2}
             y1={vy} y2={barra.y} stroke={PESA} strokeWidth={4} strokeOpacity={0.7} />
         )}
+        {poleas && Object.entries(poleas).map(([lado, [px, py]]) => (
+          <g key={lado}>
+            <line ref={(el) => { refs.current[lado + 'Cable'] = el }} x1={px} y1={py}
+              x2={inicial.manos[lado][0]} y2={inicial.manos[lado][1] + inicial.dy} stroke={PESA} strokeWidth={4} strokeOpacity={0.7} />
+            <circle cx={px} cy={py} r={20} fill={EQUIPO} stroke={PESA} strokeWidth={4} />
+          </g>
+        ))}
         {barra && colgado && (
           <line x1={barra.x1 - 40} x2={barra.x2 + 40} y1={barra.y} y2={barra.y} stroke={EQUIPO} strokeWidth={18} strokeLinecap='round' />
         )}
@@ -319,7 +426,8 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
                   {pintar(a.arriba)}
                   <g ref={(el) => { refs.current[lado + 'Antebrazo'] = el }} transform={inicial[lado + 'Antebrazo']}>
                     {pintar(a.abajo.filter((i) => i.slug !== 'hands'))}
-                    {pesa === 'mancuerna' && <MancuernaFrente centro={a.mano} />}
+                    {pesa === 'mancuerna' && (!solo || solo === lado) && <MancuernaFrente centro={a.mano} />}
+                    {pesa === 'agarre' && (!solo || solo === lado) && <rect x={a.mano[0] - 30} y={a.mano[1] - 9} width={60} height={18} rx={9} fill={PESA} />}
                     {pintar(a.abajo.filter((i) => i.slug === 'hands'))}
                   </g>
                 </g>
