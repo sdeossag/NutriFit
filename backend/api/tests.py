@@ -1861,7 +1861,12 @@ class CatalogoTests(Base):
         self.assertGreater(len(r.data['ejercicios']), 100)
         self.assertEqual(len(r.data['musculos']), 17)
         self.assertTrue(r.data['version'])
-        self.assertIn('max-age', r['Cache-Control'])
+        self.assertIn('no-cache', r['Cache-Control'])
+        # Con la misma versión: 304 sin cuerpo (también si el proxy la marcó débil)
+        r2 = self.api.get('/api/ejercicios/catalogo/', HTTP_IF_NONE_MATCH=f'W/{r["ETag"]}')
+        self.assertEqual(r2.status_code, 304)
+        self.assertFalse(r2.content)
+        self.assertEqual(self.api.get('/api/ejercicios/catalogo/', HTTP_IF_NONE_MATCH='"vieja"').status_code, 200)
         self.assertEqual(APIClient().get('/api/ejercicios/catalogo/').status_code, 401)
 
     def test_detectar_musculos_con_ia(self):
@@ -1874,14 +1879,13 @@ class CatalogoTests(Base):
         self.assertEqual(self.api.post('/api/ejercicios/musculos/', {'nombre': 'ab'}, format='json').status_code, 400)
 
     def test_detectar_musculos_tiene_limite_diario(self):
-        from django.core.cache import cache
-        cache.clear()
         with mock.patch('api.ejercicios.LIMITE_IA_DIA', 2), \
              mock.patch('api.ejercicios._pedir_musculos_ia', return_value={'primarios': ['pecho']}) as ia:
             codigos = [self.api.post('/api/ejercicios/musculos/', {'nombre': f'Press raro {i}'}, format='json').status_code for i in range(3)]
         self.assertEqual(codigos, [200, 200, 429])
         self.assertEqual(ia.call_count, 2)
-        cache.clear()
+        from .models import UsoIA
+        self.assertEqual(UsoIA.objects.get(usuario=self.user, tipo='musculos').cantidad, 2)   # el rechazado no cuenta
 
     def test_rutina_de_bruce_enlaza_lo_nuevo(self):
         ia = {'rutinas': [{'clave': 'A', 'nombre': 'Torso', 'emoji': '💪', 'ejercicios': [

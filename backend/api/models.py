@@ -709,3 +709,15 @@ class NotificacionEnviada(models.Model):
     class Meta:
         ordering    = ['-enviada']
         constraints = [models.UniqueConstraint(fields=['usuario', 'clave'], name='notificacion_unica')]
+
+
+class UsoIA(models.Model):
+    """Cuántas veces pidió algo a la IA cada persona en un día, por tipo. Vive en
+    la base de datos para que el límite sea el mismo en todos los procesos."""
+    usuario   = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='usos_ia')
+    tipo      = models.CharField(max_length=30)   # ej. "musculos"
+    fecha     = models.DateField()
+    cantidad  = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['usuario', 'tipo', 'fecha'], name='uso_ia_unico')]

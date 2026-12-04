@@ -20,8 +20,9 @@ import logging
 import re
 
 import requests
-from django.core.cache import cache
-from django.db import transaction
+from django.db import IntegrityError, transaction
+from django.http import HttpResponseNotModified
+from django.db.models import F
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -29,7 +30,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from . import catalogo
-from .models import EjercicioLog, EjercicioPersonalizado, Rutina
+from .models import EjercicioLog, EjercicioPersonalizado, Rutina, UsoIA
 from .rutinas import peso_con_punto
 
 logger = logging.getLogger(__name__)
@@ -249,10 +250,13 @@ def resolver_catalogo(user, nombres):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def catalogo_view(request):
-    respuesta = Response(catalogo.datos_app())
-    # Cambia solo con un deploy: el navegador lo guarda un día y lo revalida por versión
-    respuesta['Cache-Control'] = 'private, max-age=86400'
-    respuesta['ETag'] = f'"{catalogo.VERSION}"'
+    # Cambia solo con un deploy. El navegador lo guarda, pero pregunta cada vez
+    # por la versión: si no cambió, la respuesta es un 304 vacío.
+    etag = f'"{catalogo.VERSION}"'
+    pedidas = [v.strip().removeprefix('W/') for v in request.headers.get('If-None-Match', '').split(',')]
+    respuesta = HttpResponseNotModified() if etag in pedidas else Response(catalogo.datos_app())
+    respuesta['Cache-Control'] = 'private, no-cache'
+    respuesta['ETag'] = etag
     return respuesta
 
 
@@ -277,6 +281,17 @@ def _pedir_musculos_ia(nombre):
     }, timeout=20))
 
 
+def _contar_uso_ia(user, tipo, limite):
+    """Suma un uso de hoy; False si ya se llegó al límite (no suma)."""
+    hoy = timezone.localdate()
+    try:
+        UsoIA.objects.get_or_create(usuario=user, tipo=tipo, fecha=hoy)
+    except IntegrityError:
+        pass   # otra petición lo creó a la vez
+    # Un solo UPDATE condicionado: dos peticiones simultáneas no se saltan el límite
+    return UsoIA.objects.filter(usuario=user, tipo=tipo, fecha=hoy, cantidad__lt=limite).update(cantidad=F('cantidad') + 1) == 1
+
+
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def detectar_musculos(request):
@@ -288,9 +303,7 @@ def detectar_musculos(request):
     if len(nombre) < 3:
         return Response({'error': 'Escribe el nombre del ejercicio'}, status=status.HTTP_400_BAD_REQUEST)
 
-    clave = f'musculos-ia:{request.user.pk}:{timezone.localdate().isoformat()}'
-    cache.add(clave, 0, 60 * 60 * 24)
-    if cache.incr(clave) > LIMITE_IA_DIA:
+    if not _contar_uso_ia(request.user, 'musculos', LIMITE_IA_DIA):
         return Response({'error': 'Por hoy ya no puedo detectar más. Márcalos a mano.'},
                         status=status.HTTP_429_TOO_MANY_REQUESTS)
     try:

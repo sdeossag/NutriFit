@@ -41,14 +41,22 @@ export function cargarCatalogo() {
   return promesa
 }
 
-// null mientras llega (la primera vez); después, al instante
-export function useCatalogo() {
-  const [catalogo, setCatalogo] = useState(memoria)
+// { catalogo, fallo }: catalogo es null mientras llega (la primera vez) y
+// después llega al instante. fallo = no se pudo traer (sin conexión): quien lo
+// usa muestra un aviso en vez de cargar sin fin.
+export function useCatalogoEstado() {
+  const [estado, setEstado] = useState({ catalogo: memoria, fallo: false })
   useEffect(() => {
-    if (!memoria) cargarCatalogo().then(setCatalogo).catch(() => {})
+    if (!memoria) {
+      cargarCatalogo()
+        .then(catalogo => setEstado({ catalogo, fallo: false }))
+        .catch(() => setEstado({ catalogo: null, fallo: true }))
+    }
   }, [])
-  return catalogo
+  return estado
 }
+
+export const useCatalogo = () => useCatalogoEstado().catalogo
 
 // Hasta `max` ejercicios del catálogo que encajan con lo escrito. Cada palabra
 // escrita debe ser el comienzo de alguna palabra del nombre o de un alias
@@ -88,7 +96,8 @@ export function musculosDe(catalogo, id, propios) {
 export function grupoDe(catalogo, id, propios) {
   const e = catalogo?.porId[id]
   if (e) return e.grupo
-  const primero = propios?.primarios?.[0]
+  // Si solo hay secundarios, el servidor sube el primero a principal
+  const primero = propios?.primarios?.[0] ?? propios?.secundarios?.[0]
   if (!primero) return null
   return primero === 'cardio' ? 'Cardio' : catalogo?.grupoMusculo[primero] ?? null
 }

@@ -540,9 +540,16 @@ function RutinaEditor({ open, rutina, diasUso = [], pool, onSave, onClose, onEli
   }
 
   const handleCrearEjercicio = (nuevo) => {
-    onCrearEjercicio(nuevo)
-    agregarDelPool(nuevo)
+    const uid = nuevoUid()
+    setEjercicios(prev => [...prev, { ...nuevo, uid }])
+    haptic(6)
     setMostrarCrear(false)
+    // El servidor decide el grupo final (puede enlazarlo solo al catálogo): la rutina toma ese
+    onCrearEjercicio(nuevo).then(creado => {
+      if (creado?.musculo && creado.musculo !== nuevo.musculo) {
+        setEjercicios(prev => prev.map(e => (e.uid === uid ? { ...e, musculo: creado.musculo } : e)))
+      }
+    })
   }
 
   // Ya estaba en la biblioteca: se agrega ese en vez de crear uno repetido
@@ -1660,12 +1667,15 @@ export default function GymScreen({ t, screen }) {
         color: ejercicio.color,
         // Sin elegir nada: el servidor lo enlaza solo si el nombre es claramente uno del catálogo
         ...(ejercicio.catalogo ? { catalogo: ejercicio.catalogo }
-          : ejercicio.musculos?.primarios?.length ? { catalogo: '', musculos: ejercicio.musculos } : {}),
+          : ejercicio.musculos?.primarios?.length || ejercicio.musculos?.secundarios?.length
+            ? { catalogo: '', musculos: ejercicio.musculos } : {}),
       })
       setPool(prev => prev.map(e => e.id === temporal.id ? creado : e))
+      return creado
     } catch (e) {
       setPool(prev => prev.filter(x => x.id !== temporal.id))
       toast.error(e.mensaje || 'El ejercicio no se guardó en tu cuenta.')
+      return null
     }
   }
 

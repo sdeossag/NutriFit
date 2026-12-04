@@ -25,7 +25,7 @@ LOTE_IA = 25
 
 def _pendientes():
     """Ejercicios de biblioteca sin enlace ni músculos propios."""
-    return [e for e in EjercicioPersonalizado.objects.select_related('usuario').order_by('usuario_id', 'nombre')
+    return [e for e in EjercicioPersonalizado.objects.order_by('usuario_id', 'nombre')
             if not e.catalogo and not catalogo.limpiar_musculos(e.musculos)]
 
 
@@ -120,7 +120,7 @@ class Command(BaseCommand):
         for e in pendientes:
             if e.usuario_id != usuario:
                 usuario = e.usuario_id
-                self.stdout.write(f'\nUsuario {usuario} ({e.usuario.first_name or "sin nombre"}):')
+                self.stdout.write(f'\nUsuario {usuario}:')   # solo el id: el reporte puede compartirse
             d = decisiones.get(e.id)
             if not d:
                 sugerencia, confianza = catalogo.buscar(e.nombre)
