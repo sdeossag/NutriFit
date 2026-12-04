@@ -357,6 +357,9 @@ class EjercicioLog(models.Model):
     series_detalle = models.JSONField(default=list, blank=True)
     # uid del ejercicio en su rutina ('' en registros que no se pudieron enlazar)
     ejercicio_uid  = models.CharField(max_length=16, blank=True, default='')
+    # Ejercicio del catálogo común (api/catalogo.py) al que corresponde; '' si es propio.
+    # Se fija al guardar la sesión: así se compara con amigos sin depender del nombre.
+    catalogo       = models.CharField(max_length=60, blank=True, default='', db_index=True)
 
     def __str__(self):
         return f"{self.nombre} — {self.peso_kg}kg"
@@ -602,6 +605,11 @@ class EjercicioPersonalizado(models.Model):
     peso     = models.CharField(max_length=50, default='—')
     color    = models.CharField(max_length=7, blank=True, default='')  # hex; vacío = color del músculo
     custom   = models.BooleanField(default=True)   # False = vino en la lista base
+    # A qué ejercicio del catálogo común corresponde ('' = propio). El nombre sigue
+    # siendo el que puso la persona.
+    catalogo = models.CharField(max_length=60, blank=True, default='')
+    # Solo para los propios: {"primarios": [...], "secundarios": [...]} con claves de catalogo.MUSCULOS
+    musculos = models.JSONField(default=dict, blank=True)
 
     class Meta:
         ordering = ['nombre']

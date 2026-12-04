@@ -6,9 +6,11 @@ import { toast } from '../lib/toast'
 import { haptic } from '../lib/motion'
 import Sheet, { SheetHeader } from './Sheet'
 import Segmented from './Segmented'
+import EnlaceCatalogo from './EnlaceCatalogo'
+import { useCatalogo, textoMusculos, SIN_MUSCULOS } from '../lib/catalogo'
+import { limpiarNumero } from '../lib/numeros'
 import bruceFace from '../assets/bruce-face.webp'
 
-const MUSCULOS = ['Piernas', 'Pecho', 'Hombros', 'Espalda', 'Brazos', 'Core', 'Cardio']
 const DIAS_ABR = ['L', 'M', 'X', 'J', 'V', 'S', 'D']
 const NOMBRE_DIA = ['lunes', 'martes', 'miércoles', 'jueves', 'viernes', 'sábado', 'domingo']
 
@@ -23,7 +25,9 @@ function Campo({ etiqueta, children }) {
 
 // Edición en el mismo lugar: la fila se abre y muestra el formulario
 function FormEjercicio({ ej, onGuardado, onEliminado, onCerrar }) {
-  const [f, setF] = useState({ nombre: ej.nombre, musculo: ej.musculo, series: String(ej.series), reps: ej.reps, peso: ej.peso })
+  const [f, setF] = useState({ nombre: ej.nombre, series: String(ej.series), reps: ej.reps, peso: ej.peso })
+  const [enlace, setEnlace] = useState(ej.catalogo ?? '')
+  const [musculos, setMusculos] = useState(ej.catalogo ? SIN_MUSCULOS : (ej.musculos ?? SIN_MUSCULOS))
   const [guardando, setGuardando] = useState(false)
   const [confirmar, setConfirmar] = useState(false)
   const cambio = (k) => (e) => setF(prev => ({ ...prev, [k]: e.target.value }))
@@ -33,7 +37,10 @@ function FormEjercicio({ ej, onGuardado, onEliminado, onCerrar }) {
     if (!f.nombre.trim()) return
     setGuardando(true)
     try {
-      const r = await editarEjercicio(ej.id, { ...f, nombre: f.nombre.trim(), series: Number(f.series) || 1 })
+      const r = await editarEjercicio(ej.id, {
+        ...f, nombre: f.nombre.trim(), series: Number(f.series) || 1,
+        catalogo: enlace, ...(enlace ? {} : { musculos }),
+      })
       haptic(10)
       toast.success(r.rutinas_actualizadas?.length ? `Guardado y actualizado en ${r.rutinas_actualizadas.join(', ')}` : 'Ejercicio guardado')
       onGuardado(r)
@@ -62,17 +69,13 @@ function FormEjercicio({ ej, onGuardado, onEliminado, onCerrar }) {
   return (
     <div className='nf-reveal' style={{ padding: '4px 16px 16px', display: 'flex', flexDirection: 'column', gap: '10px' }}>
       <Campo etiqueta='Nombre'><input className='nf-input' value={f.nombre} onChange={cambio('nombre')} maxLength={200} /></Campo>
-      <Campo etiqueta='Músculo'>
-        <select className='nf-input' value={MUSCULOS.includes(f.musculo) ? f.musculo : '__otro'} onChange={e => setF(p => ({ ...p, musculo: e.target.value === '__otro' ? '' : e.target.value }))}>
-          {MUSCULOS.map(m => <option key={m} value={m}>{m}</option>)}
-          <option value='__otro'>Otro…</option>
-        </select>
-      </Campo>
-      {!MUSCULOS.includes(f.musculo) && (
-        <Campo etiqueta='¿Cuál?'><input className='nf-input' value={f.musculo} onChange={cambio('musculo')} placeholder='Ej. Glúteos' maxLength={100} /></Campo>
-      )}
+      {/* El nombre es tuyo; esto solo dice qué ejercicio es y qué músculos cuenta */}
+      <EnlaceCatalogo
+        nombre={f.nombre} enlace={enlace} musculos={musculos}
+        onCambio={({ enlace, musculos }) => { setEnlace(enlace); setMusculos(musculos) }}
+      />
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px' }}>
-        <Campo etiqueta='Series'><input className='nf-input nf-num' type='number' inputMode='numeric' min='1' max='50' value={f.series} onChange={cambio('series')} /></Campo>
+        <Campo etiqueta='Series'><input className='nf-input nf-num' type='text' inputMode='numeric' value={f.series} onChange={e => setF(p => ({ ...p, series: limpiarNumero(e.target.value, 0) }))} /></Campo>
         <Campo etiqueta='Reps'><input className='nf-input' value={f.reps} onChange={cambio('reps')} maxLength={50} /></Campo>
         <Campo etiqueta='Peso'><input className='nf-input' value={f.peso} onChange={cambio('peso')} maxLength={50} /></Campo>
       </div>
@@ -117,53 +120,75 @@ export function BibliotecaSheet({ open, onClose, pool, setPool, colorMusculo, on
         </>
       }
     >
-      <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
-        <p className='nf-footnote' style={{ margin: '0 4px 14px' }}>
-          Toca un ejercicio para editarlo o eliminarlo. Para crear uno nuevo, hazlo al editar una rutina.
-        </p>
-        {grupos.length === 0 && <p className='nf-footnote' style={{ textAlign: 'center', padding: '24px 0' }}>No hay ejercicios que coincidan.</p>}
-        {grupos.map(([musculo, lista]) => (
-          <section key={musculo} style={{ marginBottom: '18px' }}>
-            <h3 className='nf-section-label' style={{ color: colorMusculo(musculo) }}>{musculo}</h3>
-            <div className='nf-card' style={{ overflow: 'hidden' }}>
-              {lista.map(ej => (
-                <div key={ej.id} className='nf-row' style={{ display: 'block', padding: 0 }}>
-                  <button
-                    onClick={() => setEditando(editando === ej.id ? null : ej.id)}
-                    aria-expanded={editando === ej.id}
-                    className='nf-press-soft'
-                    style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 12px 12px 16px' }}
-                  >
-                    <span style={{ flex: 1, minWidth: 0 }}>
-                      <span style={{ display: 'block', fontSize: '15px', fontWeight: 500 }}>{ej.nombre}</span>
-                      <span className='nf-caption nf-num'>
-                        {ej.series}×{ej.reps}{ej.peso && ej.peso !== '—' ? ` · ${ej.peso}` : ''}
-                        {ej.usado_en?.length ? ` · en ${ej.usado_en.length} rutina${ej.usado_en.length > 1 ? 's' : ''}` : ''}
-                      </span>
-                    </span>
-                    <IconChevronRight size={18} color='var(--label-4)' aria-hidden='true'
-                      style={{ transform: editando === ej.id ? 'rotate(90deg)' : 'none', transition: 'transform 200ms var(--ease-out)' }} />
-                  </button>
-                  {editando === ej.id && (
-                    <FormEjercicio
-                      ej={ej}
-                      onCerrar={() => setEditando(null)}
-                      onGuardado={(r) => {
-                        setPool(prev => prev.map(x => x.id === r.id ? r : x))
-                        setEditando(null)
-                        if (r.rutinas_actualizadas?.length) onCambioRutinas()
-                      }}
-                      onEliminado={(id) => { setPool(prev => prev.filter(x => x.id !== id)); setEditando(null) }}
-                    />
-                  )}
-                </div>
-              ))}
-            </div>
-          </section>
-        ))}
-      </div>
+      <ListaBiblioteca grupos={grupos} editando={editando} setEditando={setEditando} setPool={setPool}
+        colorMusculo={colorMusculo} onCambioRutinas={onCambioRutinas} />
     </Sheet>
   )
+}
+
+// Dentro de la hoja: solo se monta al abrirla (y ahí se pide el catálogo)
+function ListaBiblioteca({ grupos, editando, setEditando, setPool, colorMusculo, onCambioRutinas }) {
+  const catalogo = useCatalogo()
+  return (
+    <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
+      <p className='nf-footnote' style={{ margin: '0 4px 14px' }}>
+        Toca un ejercicio para editarlo o eliminarlo. Para crear uno nuevo, hazlo al editar una rutina.
+      </p>
+      {grupos.length === 0 && <p className='nf-footnote' style={{ textAlign: 'center', padding: '24px 0' }}>No hay ejercicios que coincidan.</p>}
+      {grupos.map(([musculo, lista]) => (
+        <section key={musculo} style={{ marginBottom: '18px' }}>
+          <h3 className='nf-section-label' style={{ color: colorMusculo(musculo) }}>{musculo}</h3>
+          <div className='nf-card' style={{ overflow: 'hidden' }}>
+            {lista.map(ej => (
+              <div key={ej.id} className='nf-row' style={{ display: 'block', padding: 0 }}>
+                <button
+                  onClick={() => setEditando(editando === ej.id ? null : ej.id)}
+                  aria-expanded={editando === ej.id}
+                  className='nf-press-soft'
+                  style={{ width: '100%', textAlign: 'left', display: 'flex', alignItems: 'center', gap: '10px', padding: '12px 12px 12px 16px' }}
+                >
+                  <span style={{ flex: 1, minWidth: 0 }}>
+                    <span style={{ display: 'block', fontSize: '15px', fontWeight: 500 }}>{ej.nombre}</span>
+                    <span className='nf-caption nf-num' style={{ display: 'block' }}>
+                      <Musculos catalogo={catalogo} ej={ej} />
+                      {ej.series}×{ej.reps}{ej.peso && ej.peso !== '—' ? ` · ${ej.peso}` : ''}
+                      {ej.usado_en?.length ? ` · en ${ej.usado_en.length} rutina${ej.usado_en.length > 1 ? 's' : ''}` : ''}
+                    </span>
+                  </span>
+                  <IconChevronRight size={18} color='var(--label-4)' aria-hidden='true'
+                    style={{ transform: editando === ej.id ? 'rotate(90deg)' : 'none', transition: 'transform 200ms var(--ease-out)' }} />
+                </button>
+                {editando === ej.id && (
+                  <FormEjercicio
+                    ej={ej}
+                    onCerrar={() => setEditando(null)}
+                    onGuardado={(r) => {
+                      setPool(prev => prev.map(x => x.id === r.id ? r : x))
+                      setEditando(null)
+                      if (r.rutinas_actualizadas?.length) onCambioRutinas()
+                    }}
+                    onEliminado={(id) => { setPool(prev => prev.filter(x => x.id !== id)); setEditando(null) }}
+                  />
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  )
+}
+
+// Los músculos principales delante de las series. Un ejercicio propio sin
+// músculos lo avisa: así no queda fuera del mapa sin que se note.
+function Musculos({ catalogo, ej }) {
+  const principales = ej.musculos?.primarios ?? []
+  if (!principales.length) {
+    if (ej.musculo === 'Cardio' || ej.catalogo) return null
+    return <span style={{ color: 'var(--orange)' }}>Sin músculos · </span>
+  }
+  if (!catalogo) return null
+  return <span style={{ color: 'var(--label-2)' }}>{textoMusculos(catalogo, { primarios: principales })} · </span>
 }
 
 const PASOS = ['Revisando tu objetivo…', 'Eligiendo la división de la semana…', 'Escogiendo ejercicios de tu biblioteca…', 'Cuadrando series y descansos…']

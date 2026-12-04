@@ -23,6 +23,7 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from . import calidad, chat_plan, estadisticas
+from .ejercicios import resolver_catalogo
 from .rutinas import foto_rutina
 from .models import (
     Comida, SesionGym, EjercicioLog, PesoCorporal, AlimentoAlacena,
@@ -754,6 +755,10 @@ def registrar_sesion(request):
         if errores:
             return Response({'error': ' · '.join(errores)}, status=status.HTTP_400_BAD_REQUEST)
         completada = len(registros) > 0
+        # Qué ejercicio del catálogo es cada uno: el mapa muscular y los amigos lo usan
+        enlaces = resolver_catalogo(request.user, [r['nombre'] for r in registros])
+        for r in registros:
+            r['catalogo'] = enlaces.get(r['nombre'].lower(), '')
     else:
         completada = _a_bool(request.data.get('completada', False))
 
@@ -809,6 +814,7 @@ def log_ejercicio(request):
             sesion.completada = True
             sesion.save(update_fields=['completada'])
         nombre = datos.pop('nombre')
+        datos['catalogo'] = resolver_catalogo(request.user, [nombre]).get(nombre.lower(), '')
         ejercicio, created = EjercicioLog.objects.update_or_create(
             sesion=sesion, nombre=nombre, defaults=datos,
         )

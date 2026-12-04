@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import { flushSync } from 'react-dom'
 import {
   IconCheck, IconChevronRight, IconChevronUp, IconChevronDown, IconPlus, IconX,
@@ -16,6 +16,8 @@ import { haptic, useEntrada, project, rubberband, velocityFrom, prefersReducedMo
 import { BibliotecaSheet, GenerarSheet } from '../components/GymExtras'
 import bruceGym from '../assets/bruce-tuxedo-determinado.webp'
 import { limpiarNumero } from '../lib/numeros'
+import { useCatalogo, grupoDe, SIN_MUSCULOS } from '../lib/catalogo'
+import EnlaceCatalogo from '../components/EnlaceCatalogo'
 
 // Fecha local (no UTC): en Colombia, después de las 7 pm toISOString ya da mañana
 const fechaLocal = (d = new Date()) => d.toLocaleDateString('en-CA')
@@ -402,28 +404,41 @@ function Label({ children }) {
   return <span className='nf-caption' style={{ display: 'block', margin: '0 0 4px 4px', fontWeight: 600 }}>{children}</span>
 }
 
-function CrearEjercicioForm({ onCrear, onCancel }) {
-  const [nombre, setNombre]   = useState('')
-  const [musculo, setMusculo] = useState('')
-  const [series, setSeries]   = useState('3')
-  const [reps, setReps]       = useState('10')
-  const [peso, setPeso]       = useState('')
-  const [color, setColor]     = useState('#4ade80')
+function CrearEjercicioForm({ onCrear, onCancel, pool, onUsarExistente }) {
+  const catalogo = useCatalogo()
+  const [nombre, setNombre]     = useState('')
+  const [enlace, setEnlace]     = useState('')
+  const [musculos, setMusculos] = useState(SIN_MUSCULOS)
+  const [series, setSeries]     = useState('3')
+  const [reps, setReps]         = useState('10')
+  const [peso, setPeso]         = useState('')
+  const [color, setColor]       = useState('#4ade80')
 
-  const puedeCrear = nombre.trim().length > 0
+  // Lo que ya está en la biblioteca no se crea dos veces: se ofrece usarlo
+  const existentes = useMemo(() => Object.fromEntries(pool.filter(e => e.catalogo).map(e => [e.catalogo, e])), [pool])
+  const repetido   = pool.find(e => e.nombre.toLowerCase() === nombre.trim().toLowerCase())
+  const puedeCrear = nombre.trim().length > 0 && !repetido
+
+  const cambiarEnlace = ({ enlace, musculos, ejercicio }) => {
+    setEnlace(enlace)
+    setMusculos(musculos)
+    if (ejercicio) setNombre(ejercicio.nombre)   // elegir del catálogo completa el nombre (se puede cambiar)
+  }
 
   const handleSubmit = () => {
     if (!puedeCrear) return
     onCrear({
       nombre: nombre.trim(),
-      musculo: musculo.trim() || 'Personalizado',
+      musculo: grupoDe(catalogo, enlace, musculos) || 'Personalizado',
+      catalogo: enlace,
+      musculos: enlace ? SIN_MUSCULOS : musculos,
       series: Number(series) || 1,
       reps: reps.trim() || '—',
       peso: peso.trim() || '—',
       color,
       custom: true,
     })
-    setNombre(''); setMusculo(''); setSeries('3'); setReps('10'); setPeso('')
+    setNombre(''); setEnlace(''); setMusculos(SIN_MUSCULOS); setSeries('3'); setReps('10'); setPeso('')
   }
 
   return (
@@ -437,29 +452,36 @@ function CrearEjercicioForm({ onCrear, onCancel }) {
         </button>
       </div>
 
-      <label style={{ display: 'block', marginBottom: '10px' }}>
+      <label style={{ display: 'block', marginBottom: '12px' }}>
         <Label>Nombre del ejercicio</Label>
-        <input className='nf-input' value={nombre} onChange={e => setNombre(e.target.value)} placeholder='Ej. Hip thrust' />
+        <input className='nf-input' value={nombre} onChange={e => setNombre(e.target.value)} placeholder='Ej. Jalón agarre MAG'
+          maxLength={200} autoComplete='off' enterKeyHint='done' />
       </label>
+      {repetido && (
+        <div className='nf-reveal' style={{ display: 'flex', alignItems: 'center', gap: '10px', margin: '-4px 4px 12px' }}>
+          <p className='nf-caption' style={{ flex: 1 }}>Ya tienes «{repetido.nombre}» en tu biblioteca.</p>
+          <button type='button' onClick={() => onUsarExistente(repetido)} className='nf-btn nf-btn--tinted nf-btn--sm'>Agregar ese</button>
+        </div>
+      )}
 
-      <div style={{ display: 'flex', gap: '10px', marginBottom: '10px' }}>
-        <label style={{ flex: 1 }}>
-          <Label>Categoría / músculo</Label>
-          <input className='nf-input' value={musculo} onChange={e => setMusculo(e.target.value)} placeholder='Ej. Glúteos' />
-        </label>
-        <label style={{ width: '64px', flexShrink: 0 }}>
+      {!repetido && (
+        <div style={{ marginBottom: '12px' }}>
+          <EnlaceCatalogo nombre={nombre} enlace={enlace} musculos={musculos} onCambio={cambiarEnlace}
+            existentes={existentes} onUsarExistente={onUsarExistente} />
+        </div>
+      )}
+
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 52px', gap: '10px', marginBottom: '12px' }}>
+        <label><Label>Series</Label><input className='nf-input nf-num' type='text' inputMode='numeric' value={series} onChange={e => setSeries(limpiarNumero(e.target.value, 0))} /></label>
+        <label><Label>Reps</Label><input className='nf-input' value={reps} onChange={e => setReps(e.target.value)} placeholder='10 o 45s' maxLength={50} /></label>
+        <label><Label>Peso</Label><input className='nf-input' value={peso} onChange={e => setPeso(e.target.value)} placeholder='20 kg' maxLength={50} /></label>
+        <label>
           <Label>Color</Label>
           <input
-            type='color' value={color} onChange={e => setColor(e.target.value)}
+            type='color' value={color} onChange={e => setColor(e.target.value)} aria-label='Color del ejercicio'
             style={{ width: '100%', height: '46px', borderRadius: '12px', border: 'none', background: 'var(--surface-2)', padding: '6px', cursor: 'pointer' }}
           />
         </label>
-      </div>
-
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '10px', marginBottom: '12px' }}>
-        <label><Label>Series</Label><input className='nf-input nf-num' type='number' inputMode='numeric' min='1' value={series} onChange={e => setSeries(e.target.value)} /></label>
-        <label><Label>Reps</Label><input className='nf-input' value={reps} onChange={e => setReps(e.target.value)} placeholder='10 o 45s' /></label>
-        <label><Label>Peso</Label><input className='nf-input' value={peso} onChange={e => setPeso(e.target.value)} placeholder='20 kg' /></label>
       </div>
 
       <button onClick={handleSubmit} disabled={!puedeCrear} className='nf-btn nf-btn--primary nf-btn--block' style={{ '--tint': color }}>
@@ -521,6 +543,17 @@ function RutinaEditor({ open, rutina, diasUso = [], pool, onSave, onClose, onEli
     onCrearEjercicio(nuevo)
     agregarDelPool(nuevo)
     setMostrarCrear(false)
+  }
+
+  // Ya estaba en la biblioteca: se agrega ese en vez de crear uno repetido
+  const usarExistente = (ex) => {
+    setMostrarCrear(false)
+    if (ejercicios.some(e => e.nombre.toLowerCase() === ex.nombre.toLowerCase())) {
+      toast(`${ex.nombre} ya está en la rutina`)
+      return
+    }
+    agregarDelPool(ex)
+    toast.success(`Agregué ${ex.nombre}`)
   }
 
   return (
@@ -665,7 +698,8 @@ function RutinaEditor({ open, rutina, diasUso = [], pool, onSave, onClose, onEli
                 <IconPalette size={18} /> Crear ejercicio personalizado
               </button>
             ) : (
-              <CrearEjercicioForm onCrear={handleCrearEjercicio} onCancel={() => setMostrarCrear(false)} />
+              <CrearEjercicioForm onCrear={handleCrearEjercicio} onCancel={() => setMostrarCrear(false)}
+                pool={pool} onUsarExistente={usarExistente} />
             )}
 
             <label style={{ position: 'relative', display: 'block', marginBottom: '10px' }}>
@@ -1624,6 +1658,9 @@ export default function GymScreen({ t, screen }) {
         reps: ejercicio.reps,
         peso: ejercicio.peso,
         color: ejercicio.color,
+        // Sin elegir nada: el servidor lo enlaza solo si el nombre es claramente uno del catálogo
+        ...(ejercicio.catalogo ? { catalogo: ejercicio.catalogo }
+          : ejercicio.musculos?.primarios?.length ? { catalogo: '', musculos: ejercicio.musculos } : {}),
       })
       setPool(prev => prev.map(e => e.id === temporal.id ? creado : e))
     } catch (e) {
