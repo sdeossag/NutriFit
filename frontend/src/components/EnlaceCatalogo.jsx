@@ -7,7 +7,7 @@
 import { useMemo, useState } from 'react'
 import { IconCheck, IconSparkles, IconX, IconHandFinger } from '@tabler/icons-react'
 import { detectarMusculos } from '../api'
-import { useCatalogo, sugerir, textoMusculos, SIN_MUSCULOS } from '../lib/catalogo'
+import { useCatalogoEstado, sugerir, textoMusculos, SIN_MUSCULOS } from '../lib/catalogo'
 import { toast } from '../lib/toast'
 import { haptic } from '../lib/motion'
 import Segmented from './Segmented'
@@ -33,7 +33,7 @@ const Punto = ({ hueco }) => (
 )
 
 export default function EnlaceCatalogo({ nombre, enlace, musculos, onCambio, existentes, onUsarExistente }) {
-  const catalogo = useCatalogo()
+  const { catalogo, fallo } = useCatalogoEstado()
   const [modo, setModo] = useState('p')
   const [aMano, setAMano] = useState(false)
   const [detectando, setDetectando] = useState(false)
@@ -43,10 +43,19 @@ export default function EnlaceCatalogo({ nombre, enlace, musculos, onCambio, exi
   const propios = musculos?.primarios ? musculos : SIN_MUSCULOS
   const hayMusculos = propios.primarios.length + propios.secundarios.length > 0
 
+  // Formulario vacío otra vez (se creó un ejercicio): vuelve a ofrecer las dos opciones
+  // (se ajusta al pintar, sin efecto: es el patrón de React para estado que depende de props)
+  const vacio = !nombre.trim() && !enlace && !hayMusculos
+  const [vacioAntes, setVacioAntes] = useState(vacio)
+  if (vacio !== vacioAntes) {
+    setVacioAntes(vacio)
+    if (vacio) setAMano(false)
+  }
+
   // ── Enlazado: una tarjeta con lo que es y sus músculos ──
   if (enlace) {
-    if (!catalogo) return <div className='nf-skeleton' style={{ height: '58px' }} aria-hidden='true' />
-    const texto = textoMusculos(catalogo, elegido ?? {}) || 'Cardio'
+    if (!catalogo && !fallo) return <div className='nf-skeleton' style={{ height: '58px' }} aria-hidden='true' />
+    const texto = catalogo ? textoMusculos(catalogo, elegido ?? {}) || 'Cardio' : 'Sin conexión: no pude cargar sus músculos'
     return (
       <div className='nf-reveal' style={{
         display: 'flex', alignItems: 'center', gap: '10px', padding: '10px 4px 10px 12px', borderRadius: '14px',
@@ -185,8 +194,8 @@ export default function EnlaceCatalogo({ nombre, enlace, musculos, onCambio, exi
               { id: 's', label: <><Punto hueco /> Secundario</> },
             ]}
           />
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-            {(catalogo?.musculos ?? []).concat({ id: 'cardio', nombre: 'Cardio' }).map(m => {
+          {catalogo && <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
+            {catalogo.musculos.concat({ id: 'cardio', nombre: 'Cardio' }).map(m => {
               const estado = propios.primarios.includes(m.id) ? 'p' : propios.secundarios.includes(m.id) ? 's' : null
               return (
                 <button
@@ -202,8 +211,13 @@ export default function EnlaceCatalogo({ nombre, enlace, musculos, onCambio, exi
                 </button>
               )
             })}
-          </div>
-          {!catalogo && <div className='nf-skeleton' style={{ height: '110px' }} aria-hidden='true' />}
+          </div>}
+          {!catalogo && !fallo && <div className='nf-skeleton' style={{ height: '110px' }} aria-hidden='true' />}
+          {fallo && (
+            <p className='nf-caption' style={{ margin: '8px 4px 0', color: 'var(--orange)' }}>
+              No pude cargar la lista de músculos. Revisa tu conexión y vuelve a abrir el formulario.
+            </p>
+          )}
         </div>
       ) : (
         <div>
