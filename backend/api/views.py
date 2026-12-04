@@ -22,7 +22,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import calidad, chat_plan, estadisticas
+from . import calidad, chat_plan, estadisticas, mapa
 from .ejercicios import resolver_catalogo
 from .rutinas import foto_rutina
 from .models import (
@@ -1517,6 +1517,8 @@ def _contexto_semana(user, hoy):
     lineas.append(calidad.texto_semana(calidad.calidad_semana(user, desde, hoy - timedelta(days=1))))
     dias_gym = estadisticas.dias_con_gym(user, desde, hoy - timedelta(days=1))
     lineas.append(f'• Fue al gym {len(dias_gym)} días.')
+    # Con hoy: lo que entrenó hoy ya cuenta para "qué le falta"
+    lineas.append(mapa.texto_mapa(mapa.series_por_musculo(user, desde, hoy), 7))
 
     recientes = (
         Comida.objects.filter(usuario=user, fecha__gte=hoy - timedelta(days=2))

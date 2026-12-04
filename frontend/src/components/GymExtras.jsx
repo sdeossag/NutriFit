@@ -180,12 +180,12 @@ function ListaBiblioteca({ grupos, editando, setEditando, setPool, colorMusculo,
 }
 
 // Los músculos principales delante de las series. Un ejercicio propio sin
-// músculos lo avisa: así no queda fuera del mapa sin que se note.
+// músculos lo dice, sin alarma: a veces es a propósito (calentamiento, terapia).
 function Musculos({ catalogo, ej }) {
   const principales = ej.musculos?.primarios ?? []
   if (!principales.length) {
     if (ej.musculo === 'Cardio' || ej.catalogo) return null
-    return <span style={{ color: 'var(--orange)' }}>Sin músculos · </span>
+    return <span style={{ color: 'var(--label-3)' }}>Fuera del mapa · </span>
   }
   if (!catalogo) return null
   return <span style={{ color: 'var(--label-2)' }}>{textoMusculos(catalogo, { primarios: principales })} · </span>

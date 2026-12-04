@@ -1922,3 +1922,35 @@ class CatalogoTests(Base):
         self.assertEqual(final['Jalón MAG'][0], 'jalon-mag')
         self.assertEqual(final['Mi invento'], ('', 'Piernas', {'primarios': ['gluteos'], 'secundarios': []}))
         self.assertEqual(EjercicioLog.objects.get().catalogo, 'jalon-mag')
+
+
+class MapaMuscularTests(Base):
+    def test_series_por_musculo(self):
+        from .mapa import series_por_musculo
+        from .models import EjercicioPersonalizado
+        EjercicioPersonalizado.objects.create(usuario=self.user, nombre='Mi patada', musculo='Piernas',
+                                              musculos={'primarios': ['gluteos'], 'secundarios': ['isquios']})
+        lunes = self.sesion(HOY)
+        # Enlazado al catálogo, con detalle por serie: cuentan las series hechas (3), no las planeadas
+        EjercicioLog.objects.create(sesion=lunes, nombre='Press banca', catalogo='press-banca-plano', series=4, reps='8',
+                                    series_detalle=[{'reps': 8, 'peso_kg': 60}] * 3)
+        # Propio: los músculos salen de la biblioteca (sin importar mayúsculas)
+        EjercicioLog.objects.create(sesion=lunes, nombre='mi patada', series=4, reps='12')
+        EjercicioLog.objects.create(sesion=lunes, nombre='Caminadora', catalogo='caminadora', series=1, reps='20 min')
+        EjercicioLog.objects.create(sesion=lunes, nombre='Algo sin músculos', series=3, reps='10')
+        # Fuera del rango: no cuenta
+        EjercicioLog.objects.create(sesion=self.sesion(HOY - timedelta(days=8)), nombre='Jalón', catalogo='jalon-mag', series=4, reps='10')
+
+        datos = series_por_musculo(self.user, HOY - timedelta(days=6), HOY)
+        self.assertEqual(datos['musculos'], {'pecho': 3, 'triceps': 1.5, 'deltoide_anterior': 1.5, 'gluteos': 4, 'isquios': 2})
+        self.assertEqual(datos['cardio'], 1)
+
+    def test_bruce_ve_el_mapa(self):
+        from .views import _contexto_semana
+        EjercicioLog.objects.create(sesion=self.sesion(HOY), nombre='Jalón', catalogo='jalon-mag', series=4, reps='10')
+        with mock.patch('api.views.timezone.localdate', return_value=HOY):
+            texto = _contexto_semana(self.user, HOY)
+        self.assertIn('Mapa muscular (últimos 7 días', texto)
+        self.assertIn('dorsales 4, bíceps 2', texto)
+        self.assertIn('sin trabajar: pecho', texto)
+        self.assertNotIn('dorsales,', texto.split('sin trabajar:')[1])
