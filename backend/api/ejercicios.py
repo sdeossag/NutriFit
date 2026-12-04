@@ -274,7 +274,7 @@ def tecnica_view(request):
 def _pedir_musculos_ia(nombre):
     from django.conf import settings
     from .views import _extraer_json, _groq_chat  # evita importación circular
-    claves = ', '.join([*catalogo.MUSCULOS, catalogo.CARDIO])
+    claves = catalogo.claves_para_ia()
     prompt = (
         'Eres entrenador personal. Di qué músculos trabaja este ejercicio de gimnasio.\n'
         f'Ejercicio: "{nombre}"\n'

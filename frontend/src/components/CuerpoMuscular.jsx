@@ -5,9 +5,9 @@
 // para no engordar la app: ~20 KB comprimidos la primera vez que se ve el mapa.
 // Aquí solo se decide el color: gris para lo no trabajado y verde por
 // escalones (lib/catalogo.js · NIVELES) para lo trabajado.
-import { memo } from 'react'
+import { Fragment, memo, useId, useMemo } from 'react'
 import { opacidadDe } from '../lib/catalogo'
-import { MUSCULOS_PARTE as MUSCULOS, useTrazos } from '../lib/cuerpo/partes'
+import { recortes, useTrazos, zonasDe } from '../lib/cuerpo/partes'
 
 const NEUTRO = 'rgba(235, 235, 245, 0.13)'    // músculo sin trabajar
 const PIEL = 'rgba(235, 235, 245, 0.07)'      // cabeza, manos, rodillas, pies
@@ -21,14 +21,25 @@ const medidas = (viewBox, alto) => {
   return { width: (alto * w) / h, height: alto }
 }
 
-function Figura({ vista, trazos, valores, seleccionado, onMusculo, alto, etiqueta }) {
+function Figura({ vista, sexo, trazos, valores, seleccionado, onMusculo, alto, etiqueta }) {
   const { viewBox, contorno, partes } = trazos[vista]
-  const mapa = MUSCULOS[vista]
+  const uid = useId().replace(/:/g, '')
+  const zonas = useMemo(() => zonasDe(vista, sexo, partes), [vista, sexo, partes])
+  const cortes = useMemo(() => recortes(vista, sexo, viewBox), [vista, sexo, viewBox])
   return (
     <svg viewBox={viewBox} {...medidas(viewBox, alto)} role='img' aria-label={etiqueta} style={{ display: 'block', overflow: 'visible' }}>
+      {/* Las partes que el dibujo trae enteras y se pintan por mitades (pecho superior y medio…):
+          un recorte por mitad y la forma entera, para cerrar el borde del elegido por el corte */}
+      <defs>
+        {Object.entries(cortes).map(([parte, mitades]) => (
+          <g key={parte}>
+            {Object.entries(mitades).map(([mitad, d]) => <clipPath key={mitad} id={`${uid}${parte}-${mitad}`}><path d={d} /></clipPath>)}
+            <clipPath id={`${uid}${parte}-forma`}>{partes[parte].map((d, i) => <path key={i} d={d} />)}</clipPath>
+          </g>
+        ))}
+      </defs>
       <path d={contorno} fill='none' stroke={CONTORNO} strokeWidth={1} vectorEffect='non-scaling-stroke' />
-      {Object.entries(partes).map(([parte, lista]) => {
-        const claves = mapa[parte]
+      {zonas.map(({ id, parte, claves, corte, trazos: lista }) => {
         let relleno = SIN_MUSCULO[parte] ?? PIEL, opacidad = 1, activo = false
         if (claves) {
           const series = Math.max(...claves.map(c => valores[c] ?? 0))
@@ -40,17 +51,24 @@ function Figura({ vista, trazos, valores, seleccionado, onMusculo, alto, etiquet
         // Al tocar: el músculo principal de esa parte (o el seleccionado, si ya era uno de ellos)
         const tocar = claves && onMusculo ? () => onMusculo(activo ? seleccionado : claves[0]) : undefined
         return (
-          <g
-            key={parte}
-            fill={relleno}
-            fillOpacity={opacidad}
-            stroke={activo ? 'var(--label)' : 'none'}
-            strokeWidth={activo ? 1.5 : 0}
-            onClick={tocar}
-            style={{ transition: 'fill 240ms ease, fill-opacity 240ms ease', cursor: tocar ? 'pointer' : undefined }}
-          >
-            {lista.map((d, i) => <path key={i} d={d} vectorEffect='non-scaling-stroke' />)}
-          </g>
+          <Fragment key={id}>
+            <g
+              clipPath={corte ? `url(#${uid}${parte}-${corte})` : undefined}
+              fill={relleno}
+              fillOpacity={opacidad}
+              stroke={activo ? 'var(--label)' : 'none'}
+              strokeWidth={activo ? 1.5 : 0}
+              onClick={tocar}
+              style={{ transition: 'fill 240ms ease, fill-opacity 240ms ease', cursor: tocar ? 'pointer' : undefined }}
+            >
+              {lista.map((d, i) => <path key={i} d={d} vectorEffect='non-scaling-stroke' />)}
+            </g>
+            {/* El recorte deja abierto el borde del corte: se cierra con su línea */}
+            {activo && corte && (
+              <path d={cortes[parte][corte]} clipPath={`url(#${uid}${parte}-forma)`} fill='none'
+                stroke='var(--label)' strokeWidth={1.5} vectorEffect='non-scaling-stroke' pointerEvents='none' />
+            )}
+          </Fragment>
         )
       })}
     </svg>
@@ -63,7 +81,7 @@ function CuerpoMuscular({ valores = {}, alto = 120, gap = 6, seleccionado = null
   const leyenda = (texto) => etiquetas && (
     <span className='nf-caption' style={{ display: 'block', textAlign: 'center', marginTop: '6px', color: 'var(--label-3)' }}>{texto}</span>
   )
-  const comun = { trazos, valores, seleccionado, onMusculo, alto }
+  const comun = { trazos, sexo, valores, seleccionado, onMusculo, alto }
   return (
     <div style={{ display: 'flex', gap: `${gap}px`, justifyContent: 'center' }}>
       {['frente', 'espalda'].map(vista => (

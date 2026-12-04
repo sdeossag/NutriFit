@@ -402,6 +402,13 @@ EJERCICIOS = {
         0: 'Pon el banco a 30–45° dentro de la Smith, de modo que la barra baje a la parte alta del pecho.',
         2: 'Gira la barra para soltarla y bájala controlada hasta rozar la parte alta del pecho.'},
         'seguridad': 'Ajusta los topes de la Smith un poco por encima de tu pecho.'},
+    'aperturas-inclinadas': {'cambia': {
+        0: 'Recuéstate en un banco a 30–45° con una mancuerna en cada mano sobre el pecho y los codos un poco flexionados.'}},
+    'cruce-poleas-bajo': {'pasos': [
+        'Pon las dos poleas abajo, agarra un agarre en cada mano y da un paso al frente.',
+        'Con los codos un poco flexionados, sube las manos en arco hacia el frente hasta juntarlas a la altura del pecho alto.',
+        'Aprieta el pecho un segundo arriba.',
+        'Baja despacio por el mismo arco.']},
     'flexiones-diamante': {'cambia': {
         0: 'Manos juntas bajo el pecho, formando un rombo con los pulgares y los índices; cuerpo recto.',
         2: 'Baja el pecho hacia las manos con los codos pegados al cuerpo.'}},
@@ -547,6 +554,24 @@ EJERCICIOS = {
         'seguridad': 'No arquees la espalda: el movimiento sale de la cadera.'},
     'aductores-maquina': {'cambia': {1: 'Junta las piernas en un movimiento controlado.'}},
     'abductores-maquina': {'cambia': {1: 'Abre las piernas hacia afuera en un movimiento controlado.'}},
+    'abduccion-polea': {'cambia': {
+        0: 'De lado a la polea baja, ponte la tobillera en el tobillo más lejano y agárrate de la máquina.',
+        1: 'Con el torso recto y el abdomen firme, lleva esa pierna hacia afuera, alejándola de la otra.',
+        2: 'Aprieta el glúteo al final, sin inclinar el torso.'},
+        'errores': ['Inclinar el torso hacia el lado contrario.', 'Balancear la pierna.']},
+    'caminata-lateral': {'pasos': [
+        'Ponte una banda elástica alrededor de las piernas, arriba de las rodillas o en los tobillos.',
+        'Flexiona un poco las rodillas y la cadera, con el pecho afuera.',
+        'Da pasos cortos hacia un lado sin juntar del todo los pies, con la banda siempre tensa.',
+        'Haz los mismos pasos de regreso hacia el otro lado.'],
+        'errores': ['Dejar que las rodillas se vayan hacia adentro.', 'Balancear el torso de lado a lado.']},
+    'almejas': {'pasos': [
+        'Acuéstate de lado con las rodillas dobladas, los pies juntos y la cabeza apoyada en el brazo.',
+        'Con los pies siempre juntos, abre la rodilla de arriba como una almeja.',
+        'Aprieta el glúteo un segundo arriba, sin girar la cadera hacia atrás.',
+        'Baja despacio.'],
+        'errores': ['Girar la cadera hacia atrás para abrir más.', 'Separar los pies.'],
+        'seguridad': 'Cuando te quede fácil, ponte una banda arriba de las rodillas en vez de ir más rápido.'},
     'pantorrilla-sentado': {'cambia': {0: 'Siéntate con la punta de los pies en la plataforma y el rodillo sobre las rodillas.'}},
     'swing-kettlebell': {'pasos': [
         'Pies un poco más anchos que los hombros, con la pesa en el suelo delante de ti.',
