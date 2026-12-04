@@ -40,7 +40,7 @@ def _pedir_ia(nombres):
         'Solo si es el mismo ejercicio (mismo movimiento y equipo; el agarre cuenta). Si ninguno lo es, '
         '"catalogo": null y di qué músculos trabaja.\n\n'
         f'CATÁLOGO (id: nombre):\n{lista}\n\n'
-        f'CLAVES DE MÚSCULOS: {", ".join([*catalogo.MUSCULOS, catalogo.CARDIO])}\n\n'
+        f'CLAVES DE MÚSCULOS: {catalogo.claves_para_ia()}\n\n'
         f'EJERCICIOS:\n{preguntas}\n\n'
         'Responde solo JSON: {"resultados": [{"n": 1, "catalogo": "id o null", "primarios": [], "secundarios": []}]}'
     )

@@ -10,7 +10,7 @@ import { memo, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { AIRE, BORDE, DE_PIEL, HOMBRE, MUJER, SURCO, aMundo, cajaPose, curva, posar } from '../lib/animacion/lado'
 import { armar, posarFrente } from '../lib/animacion/frente'
 import { enFase } from '../lib/animacion/ejercicios'
-import { MUSCULOS_PARTE, useTrazos } from '../lib/cuerpo/partes'
+import { MUSCULOS_PARTE, piezasDe, recortes, useTrazos } from '../lib/cuerpo/partes'
 import { prefersReducedMotion } from '../lib/motion'
 
 // Los mismos tonos del mapa muscular, pero opacos (sobre --surface-1) para que
@@ -290,17 +290,20 @@ function FiguraLado({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
 }
 
 // ── De frente o de espaldas ──
-function relleno(slug, verdes, vista) {
-  const claves = MUSCULOS_PARTE[vista][slug]
+function relleno(claves, slug, verdes) {
   if (!claves) return { color: slug === 'hair' ? PELO : PIEL }
   const v = Math.max(0, ...claves.map((k) => verdes[k] ?? 0))
   return v ? { color: 'var(--green)', opacidad: v } : { color: MUSCULO }
 }
 
-function Trazo({ slug, d, verdes, vista }) {
-  const { color, opacidad } = relleno(slug, verdes, vista)
-  if (opacidad) return <><path d={d} fill={FONDO} /><path d={d} fill={color} fillOpacity={opacidad} /></>
-  return <path d={d} fill={color} />
+// claves: los músculos que pinta (por defecto, los de su parte). clip: el id
+// del recorte cuando el trazo se pinta por mitades (pecho superior y medio…)
+function Trazo({ slug, d, verdes, vista, claves = MUSCULOS_PARTE[vista][slug] ?? null, clip }) {
+  const { color, opacidad } = relleno(claves, slug, verdes)
+  const dibujo = opacidad
+    ? <><path d={d} fill={FONDO} /><path d={d} fill={color} fillOpacity={opacidad} /></>
+    : <path d={d} fill={color} />
+  return clip ? <g clipPath={`url(#${clip})`}>{dibujo}</g> : dibujo
 }
 
 function MancuernaFrente({ centro: [x, y] }) {
@@ -325,6 +328,9 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
   const contenedor = useRef(null)
   const refs = useRef({})
   const armado = useMemo(() => (trazos ? armar(trazos[vistaNombre]) : null), [trazos, vistaNombre])
+  const uid = useId().replace(/:/g, '')
+  const cortes = useMemo(() => (trazos ? Object.entries(recortes(vistaNombre, sexo, trazos[vistaNombre].viewBox)) : []),
+    [trazos, vistaNombre, sexo])
   const { pesa, polea, colgado, solo } = animacion
 
   const poseEn = useMemo(() => (p) => {
@@ -416,7 +422,15 @@ function FiguraFrente({ animacion, verdes, sexo, quieto, alto, etiqueta }) {
           <line x1={barra.x1 - 40} x2={barra.x2 + 40} y1={barra.y} y2={barra.y} stroke={EQUIPO} strokeWidth={18} strokeLinecap='round' />
         )}
         <g ref={(el) => { refs.current.cuerpo = el }} transform={`translate(0 ${inicial.dy.toFixed(1)})`}>
-          {armado.quietas.map(({ slug, d }, i) => <Trazo key={i} slug={slug} d={d} verdes={verdes} vista={vistaNombre} />)}
+          <defs>
+            {cortes.flatMap(([parte, mitades]) => Object.entries(mitades).map(([mitad, d]) => (
+              <clipPath key={parte + mitad} id={`${uid}${parte}-${mitad}`}><path d={d} /></clipPath>
+            )))}
+          </defs>
+          {armado.quietas.flatMap(({ slug, d, i }, n) => piezasDe(vistaNombre, sexo, slug, i).map((p, k) => (
+            <Trazo key={`${n}-${k}`} slug={slug} d={d} verdes={verdes} vista={vistaNombre}
+              claves={p.claves} clip={p.corte ? `${uid}${slug}-${p.corte}` : null} />
+          )))}
           {['izq', 'der'].map((lado) => {
             const a = armado.lados[lado]
             const pintar = (items) => items.map((it, i) => <Trazo key={it.slug + i} slug={it.slug} d={it.d} verdes={verdes} vista={vistaNombre} />)

@@ -241,7 +241,9 @@ export const getEjercicios     = ()         => get('/ejercicios/')
 export const crearEjercicio    = (data)     => post('/ejercicios/', data)
 export const editarEjercicio   = (id, data) => patch(`/ejercicios/${id}/`, data)
 export const eliminarEjercicio = (id)       => del_(`/ejercicios/${id}/`)
-export const getCatalogo       = ()         => get('/ejercicios/catalogo/')
+// ?v=2: antes se guardaba un día sin preguntar (max-age); con otra dirección
+// nadie se queda con esa copia vieja
+export const getCatalogo       = ()         => get('/ejercicios/catalogo/?v=2')
 export const getTecnica        = ()         => get('/ejercicios/tecnica/')
 export const detectarMusculos  = (nombre)   => post('/ejercicios/musculos/', { nombre })
 export const generarRutina     = (datos)    => post('/rutinas/generar/', datos)

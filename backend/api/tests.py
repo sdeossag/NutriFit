@@ -1859,7 +1859,7 @@ class CatalogoTests(Base):
         r = self.api.get('/api/ejercicios/catalogo/')
         self.assertEqual(r.status_code, 200)
         self.assertGreater(len(r.data['ejercicios']), 100)
-        self.assertEqual(len(r.data['musculos']), 17)
+        self.assertEqual(len(r.data['musculos']), 21)
         self.assertTrue(r.data['version'])
         self.assertIn('no-cache', r['Cache-Control'])
         # Con la misma versión: 304 sin cuerpo (también si el proxy la marcó débil)
@@ -1942,8 +1942,27 @@ class MapaMuscularTests(Base):
         EjercicioLog.objects.create(sesion=self.sesion(HOY - timedelta(days=8)), nombre='Jalón', catalogo='jalon-mag', series=4, reps='10')
 
         datos = series_por_musculo(self.user, HOY - timedelta(days=6), HOY)
-        self.assertEqual(datos['musculos'], {'pecho': 3, 'triceps': 1.5, 'deltoide_anterior': 1.5, 'gluteos': 4, 'isquios': 2})
+        self.assertEqual(datos['musculos'], {'pecho': 3, 'pecho_superior': 1.5, 'triceps': 1.5, 'deltoide_anterior': 1.5,
+                                             'gluteos': 4, 'isquios': 2})
         self.assertEqual(datos['cardio'], 1)
+
+    def test_musculos_divididos(self):
+        """El pecho, la espalda alta, el glúteo y la pantorrilla van por partes:
+        el press inclinado carga el pecho superior y el plano el medio."""
+        from . import catalogo
+        E = catalogo.EJERCICIOS
+        self.assertEqual(E['press-banca-inclinado']['primarios'], ['pecho_superior'])
+        self.assertEqual(E['press-banca-plano']['primarios'], ['pecho'])
+        self.assertIn('pecho_superior', E['press-banca-plano']['secundarios'])
+        self.assertEqual(E['press-banca-inclinado']['grupo'], 'Pecho')
+        self.assertIn('espalda_alta', E['remo-barra']['primarios'])
+        self.assertNotIn('trapecio', E['jalon-pecho']['primarios'] + E['jalon-pecho']['secundarios'])
+        self.assertEqual(E['pantorrilla-sentado']['primarios'], ['soleo'])
+        self.assertEqual(E['abductores-maquina']['primarios'], ['gluteo_medio'])
+        self.assertEqual(catalogo.buscar('low to high cable fly'), ('cruce-poleas-bajo', 1.0))
+        # La IA que clasifica ejercicios propios sabe qué es cada parte
+        self.assertIn('pecho_superior (parte alta del pecho', catalogo.claves_para_ia())
+        self.assertTrue(catalogo.claves_para_ia().endswith('cardio'))
 
     def test_bruce_ve_el_mapa(self):
         from .views import _contexto_semana

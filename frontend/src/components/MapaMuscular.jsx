@@ -8,25 +8,24 @@ import { useState } from 'react'
 import { IconChevronRight } from '@tabler/icons-react'
 import Sheet, { SheetHeader } from './Sheet'
 import CuerpoMuscular from './CuerpoMuscular'
-import { META_SERIES, NIVELES, opacidadDe, textoSeries } from '../lib/catalogo'
+import { JUNTOS, META_SERIES, NIVELES, opacidadDe, textoSeries } from '../lib/catalogo'
 import { haptic } from '../lib/motion'
 
-// En los textos cortos los tres deltoides son "hombros" (con el valor del más
-// trabajado: sumarlos contaría dos veces la misma serie). El detalle los separa.
-const DELTOIDES = ['deltoide_anterior', 'deltoide_lateral', 'deltoide_posterior']
-function resumido(musculos, catalogo) {
+// En los textos cortos las partes de un músculo van juntas (los tres deltoides
+// son "hombros"; el pecho superior y el medio, "pecho"…), contadas como dice
+// lib/catalogo.js · JUNTOS. El detalle las separa.
+const EN_GRUPO = new Set(Object.values(JUNTOS).flatMap(g => g.claves))
+function resumido({ musculos, juntos = {} }, catalogo) {
   const salida = {}
-  for (const [clave, n] of Object.entries(musculos)) {
-    if (DELTOIDES.includes(clave)) salida.hombros = Math.max(salida.hombros ?? 0, n)
-    else salida[clave] = n
-  }
-  const nombre = (clave) => (clave === 'hombros' ? 'Hombros' : catalogo?.nombreMusculo[clave] ?? clave)
+  for (const [clave, n] of Object.entries(musculos)) if (!EN_GRUPO.has(clave)) salida[clave] = n
+  Object.assign(salida, juntos)
+  const nombre = (clave) => JUNTOS[clave]?.nombre ?? catalogo?.nombreMusculo[clave] ?? clave
   return { valores: salida, nombre }
 }
 
 // Los que importan para decir "te falta": los chicos (antebrazo, oblicuos…)
 // suelen trabajarse de rebote y llenarían el aviso de ruido
-const PRINCIPALES = ['pecho', 'dorsales', 'cuadriceps', 'isquios', 'gluteos', 'hombros', 'biceps', 'triceps', 'abdomen', 'pantorrillas']
+const PRINCIPALES = ['pecho', 'dorsales', 'espalda_alta', 'cuadriceps', 'isquios', 'gluteos', 'hombros', 'biceps', 'triceps', 'abdomen', 'pantorrillas']
 
 const lista = (nombres) => (nombres.length <= 1 ? (nombres[0] ?? '') : `${nombres.slice(0, -1).join(', ')} y ${nombres[nombres.length - 1]}`)
 
@@ -37,7 +36,7 @@ function masTrabajados(valores, max) {
 // ── Tarjeta de la semana (reemplaza al resumen semanal) ──
 export function TarjetaMapa({ datos, diasActivos, pasada, sexo, catalogo, onAbrir }) {
   const hay = Object.keys(datos.musculos).length > 0 || datos.cardio > 0
-  const { valores, nombre } = resumido(datos.musculos, catalogo)
+  const { valores, nombre } = resumido(datos, catalogo)
   const top = masTrabajados(valores, 3)
   const faltan = PRINCIPALES.filter(c => !(valores[c] >= 1)).map(c => nombre(c).toLowerCase())
 
@@ -197,7 +196,7 @@ export function MapaSheet({ open, onClose, datos, titulo, sexo, catalogo }) {
 
 // ── Debajo de las rutinas del día: lo que se trabajó ──
 export function HoyTrabajaste({ datos, titulo, sexo, catalogo }) {
-  const { valores, nombre } = resumido(datos.musculos, catalogo)
+  const { valores, nombre } = resumido(datos, catalogo)
   const top = masTrabajados(valores, 4).map(([c]) => nombre(c).toLowerCase())
   if (!top.length && !datos.cardio) return null
   const texto = top.length ? lista(top) : 'cardio'

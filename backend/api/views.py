@@ -1649,7 +1649,7 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
 
     # Historial de la sesión: los últimos 10 mensajes bastan para seguir la charla
     # (lo duradero va en la memoria) y cada llamada gasta bastante menos cuota
-    historial = MensajeChat.objects.filter(sesion=sesion).order_by('-creado_en')[:10]
+    historial = MensajeChat.objects.filter(sesion=sesion).order_by('-creado_en', '-id')[:10]
     historial_groq = []
     for m in reversed(list(historial)):
         contenido = m.contenido

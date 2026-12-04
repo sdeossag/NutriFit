@@ -84,8 +84,8 @@ export function armar(vista) {
   const quietas = []
   const lados = { izq: { arriba: [], abajo: [], deltoide: [] }, der: { arriba: [], abajo: [], deltoide: [] } }
   for (const [slug, lista] of Object.entries(vista.partes)) {
-    for (const d of lista) {
-      if (!MOVILES.has(slug)) { quietas.push({ slug, d }); continue }
+    for (const [i, d] of lista.entries()) {
+      if (!MOVILES.has(slug)) { quietas.push({ slug, d, i }); continue }
       const b = caja(d)
       const lado = lados[(b.x1 + b.x2) / 2 < medio ? 'izq' : 'der']
       const item = { slug, d, b }

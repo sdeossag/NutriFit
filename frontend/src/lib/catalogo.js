@@ -127,6 +127,16 @@ export const NIVELES = [
 ]
 export const opacidadDe = (series) => NIVELES.find(n => series >= n.desde)?.opacidad ?? 0
 
+// En los textos cortos algunos músculos van juntos ("Pecho" = superior y
+// medio). Cada serie cuenta una vez por grupo: 1 si alguno es principal y ½ si
+// solo ayudan; sumar las partes contaría dos veces la misma serie.
+export const JUNTOS = {
+  hombros: { nombre: 'Hombros', claves: ['deltoide_anterior', 'deltoide_lateral', 'deltoide_posterior'] },
+  pecho: { nombre: 'Pecho', claves: ['pecho_superior', 'pecho'] },
+  gluteos: { nombre: 'Glúteos', claves: ['gluteos', 'gluteo_medio'] },
+  pantorrillas: { nombre: 'Pantorrillas', claves: ['pantorrillas', 'soleo'] },
+}
+
 // Qué es un ejercicio de una rutina: lo dice la biblioteca (por nombre); si no
 // está ahí pero el nombre es tal cual uno del catálogo, ese.
 export function enlaceDe(catalogo, biblioteca, nombre) {
@@ -135,9 +145,10 @@ export function enlaceDe(catalogo, biblioteca, nombre) {
   return { enlace: catalogo?.porClave[normalizar(nombre).join(' ')] ?? '', propios: null }
 }
 
-// entradas: [{ nombre, enlace, propios, series }] → { musculos: {clave: series}, cardio, aportes: {clave: [{nombre, series}]} }
+// entradas: [{ nombre, enlace, propios, series }] → { musculos: {clave: series}, cardio,
+// aportes: {clave: [{nombre, series}]}, juntos: {grupo de JUNTOS: series} }
 export function seriesPorMusculo(catalogo, entradas) {
-  const musculos = {}, aportes = {}
+  const musculos = {}, aportes = {}, juntos = {}
   let cardio = 0
   const sumar = (clave, n, nombre) => {
     musculos[clave] = (musculos[clave] ?? 0) + n
@@ -153,9 +164,13 @@ export function seriesPorMusculo(catalogo, entradas) {
     if (!n) continue
     m.primarios.forEach(c => sumar(c, n, nombre))
     m.secundarios.forEach(c => sumar(c, n / 2, nombre))
+    for (const [grupo, { claves }] of Object.entries(JUNTOS)) {
+      const peso = claves.some(c => m.primarios.includes(c)) ? 1 : claves.some(c => m.secundarios.includes(c)) ? 0.5 : 0
+      if (peso) juntos[grupo] = (juntos[grupo] ?? 0) + n * peso
+    }
   }
   for (const lista of Object.values(aportes)) lista.sort((a, b) => b.series - a.series)
-  return { musculos, cardio, aportes }
+  return { musculos, cardio, aportes, juntos }
 }
 
 // "8", "4.5" → "8", "4½": las mitades se leen mejor así
