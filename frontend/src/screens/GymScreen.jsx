@@ -16,7 +16,8 @@ import { haptic, useEntrada, project, rubberband, velocityFrom, prefersReducedMo
 import { BibliotecaSheet, GenerarSheet } from '../components/GymExtras'
 import bruceGym from '../assets/bruce-tuxedo-determinado.webp'
 import { limpiarNumero } from '../lib/numeros'
-import { useCatalogo, grupoDe, SIN_MUSCULOS } from '../lib/catalogo'
+import { useCatalogo, grupoDe, SIN_MUSCULOS, enlaceDe, seriesPorMusculo } from '../lib/catalogo'
+import { TarjetaMapa, MapaSheet, HoyTrabajaste } from '../components/MapaMuscular'
 import EnlaceCatalogo from '../components/EnlaceCatalogo'
 
 // Fecha local (no UTC): en Colombia, después de las 7 pm toISOString ya da mañana
@@ -106,49 +107,6 @@ const nuevoUid = () => Array.from(crypto.getRandomValues(new Uint8Array(6)), b =
 const uidDe    = (ex, i) => ex.uid ?? `pos${i}`
 // Solo cuenta lo marcado que sigue existiendo en la rutina
 const hechosDe = (lista, rutina) => (lista ?? []).filter(u => rutina.ejercicios.some((ex, i) => uidDe(ex, i) === u))
-
-// ─── RESUMEN SEMANAL ───────────────────────────────────────────────────────────
-function ResumenSemanal({ semana, completados, rutinasDe, clave, pool, pasada }) {
-  let diasActivos = 0
-  const musculosSemana = new Set()
-  semana.forEach(({ fecha, dayOfWeek }) => {
-    let activo = false
-    for (const rutina of rutinasDe(fecha, dayOfWeek)) {
-      for (const uid of completados[clave(fecha, rutina.id)] ?? []) {
-        const ex = rutina.ejercicios.find((e, i) => uidDe(e, i) === uid)
-        if (!ex) continue
-        activo = true
-        const musculo = ex.musculo || pool.find(p => p.nombre === ex.nombre)?.musculo
-        if (musculo) musculosSemana.add(musculo)
-      }
-    }
-    if (activo) diasActivos++
-  })
-
-  return (
-    <div className='nf-card' style={{ display: 'flex', alignItems: 'center', gap: '14px', padding: '14px 16px', marginBottom: '16px' }}>
-      <div style={{ textAlign: 'center', minWidth: '52px' }}>
-        <p className='nf-num' style={{ fontSize: '30px', fontWeight: 700, lineHeight: 1, letterSpacing: '-0.02em', color: diasActivos > 0 ? 'var(--green)' : 'var(--label-3)' }}>
-          {diasActivos}
-        </p>
-        <p className='nf-caption' style={{ marginTop: '2px', fontWeight: 600 }}>{pasada ? (diasActivos === 1 ? 'día entrenado' : 'días entrenados') : 'esta semana'}</p>
-      </div>
-      <div style={{ width: '0.5px', alignSelf: 'stretch', background: 'var(--separator)' }} />
-      <div style={{ flex: 1 }}>
-        {musculosSemana.size > 0 ? (
-          <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-            {[...musculosSemana].map(m => {
-              const col = COLORES_MUSCULO[m] ?? { text: '#4ade80' }
-              return <span key={m} className='nf-badge' style={{ '--tint': col.text }}>{m}</span>
-            })}
-          </div>
-        ) : (
-          <p className='nf-footnote'>{pasada ? 'Sin sesiones registradas esa semana.' : 'Aún sin actividad esta semana. El primer set es el más difícil.'}</p>
-        )}
-      </div>
-    </div>
-  )
-}
 
 // ─── TIRA DE LA SEMANA ─────────────────────────────────────────────────────────
 // Encabezado con ‹ › y la fila de 7 días, que se puede arrastrar entre semanas:
@@ -1324,7 +1282,7 @@ const leerRecogidas = () => {
 }
 
 // ─── COMPONENTE PRINCIPAL ──────────────────────────────────────────────────────
-export default function GymScreen({ t, screen }) {
+export default function GymScreen({ t, screen, usuario }) {
   // Rutinas: paquetes por id. Plan: rutinas de cada día (0=Lunes … 6=Domingo)
   const [lib, setLib]                   = useState({})
   const [plan, setPlan]                 = useState(null)
@@ -1354,7 +1312,9 @@ export default function GymScreen({ t, screen }) {
   const [editor, setEditor]             = useState(null)
   const [editorAbierto, setEditorAbierto] = useState(false)
   const [editorKey, setEditorKey]       = useState(0)
+  const [mapaAbierto, setMapaAbierto]   = useState(false)
   const entrar = useEntrada(screen === 'gym')
+  const catalogo = useCatalogo()
 
   const [hoy] = useState(() => fechaLocal())
 
@@ -1679,12 +1639,36 @@ export default function GymScreen({ t, screen }) {
     }
   }
 
+  // ── Mapa muscular: lo marcado de unos días → series por músculo ──
+  // Se calcula aquí (no en el servidor) para que se pinte al marcar cada ejercicio.
+  const biblioteca = useMemo(() => new Map(pool.map(e => [e.nombre.toLowerCase(), e])), [pool])
+  const entrenoDe = (dias) => {
+    const entradas = []
+    let diasActivos = 0
+    for (const { fecha, dayOfWeek } of dias) {
+      let activo = false
+      for (const rutina of rutinasDe(fecha, dayOfWeek)) {
+        const k = clave(fecha, rutina.id)
+        for (const uid of hechosDe(completados[k], rutina)) {
+          const ex = rutina.ejercicios.find((e, i) => uidDe(e, i) === uid)
+          if (!ex) continue
+          activo = true
+          entradas.push({ nombre: ex.nombre, ...enlaceDe(catalogo, biblioteca, ex.nombre), series: logData[k]?.[uid]?.series?.length || ex.series })
+        }
+      }
+      if (activo) diasActivos++
+    }
+    return { datos: seriesPorMusculo(catalogo, entradas), diasActivos }
+  }
+
   const cargandoPlan     = plan === null
   const diaSeleccionado  = semana.find(d => d.fecha === selectedFecha)
   const rutinasDelDia    = diaSeleccionado && !cargandoPlan ? rutinasDe(selectedFecha, diaSeleccionado.dayOfWeek) : []
   const coloresDia       = coloresDe(rutinasDelDia[0])
   // Si esa fecha ya tiene sesiones guardadas, cambiar el plan no las toca
   const diaConSesionFija = (hechasPorFecha[selectedFecha] ?? []).length > 0
+  const mapaSemana = cargandoPlan ? { datos: seriesPorMusculo(catalogo, []), diasActivos: 0 } : entrenoDe(semana)
+  const mapaDia    = diaConSesionFija && diaSeleccionado ? entrenoDe([diaSeleccionado]).datos : null
   const esPasado  = selectedFecha < hoy
   const esFuturo  = selectedFecha > hoy
   const alternarExtra = (id) => setExtrasPorFecha(prev => {
@@ -1771,7 +1755,10 @@ export default function GymScreen({ t, screen }) {
           </button>
         </div>
       ) : (<>
-        <ResumenSemanal semana={semana} completados={completados} rutinasDe={rutinasDe} clave={clave} pool={pool} pasada={offsetSemana < 0} />
+        <TarjetaMapa datos={mapaSemana.datos} diasActivos={mapaSemana.diasActivos} pasada={offsetSemana < 0}
+          sexo={usuario?.sexo} catalogo={catalogo} onAbrir={() => setMapaAbierto(true)} />
+        <MapaSheet open={mapaAbierto} onClose={() => setMapaAbierto(false)} datos={mapaSemana.datos} sexo={usuario?.sexo} catalogo={catalogo}
+          titulo={offsetSemana < 0 ? `Semana del ${rangoSemana(semana)}` : `Esta semana · ${rangoSemana(semana)}`} />
 
         {mostrarAvisoAyer && (
           <div className='nf-card nf-reveal' style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '12px 8px 12px 16px', marginBottom: '16px' }}>
@@ -1928,6 +1915,11 @@ export default function GymScreen({ t, screen }) {
             />
           )
         })}
+        {/* Al guardar la sesión del día: qué se trabajó */}
+        {mapaDia && (
+          <HoyTrabajaste datos={mapaDia} sexo={usuario?.sexo} catalogo={catalogo}
+            titulo={selectedFecha === hoy ? 'Hoy trabajaste' : `El ${NOMBRES_DIA[diaSeleccionado.dayOfWeek]} trabajaste`} />
+        )}
       </>)}
     </div>
   )

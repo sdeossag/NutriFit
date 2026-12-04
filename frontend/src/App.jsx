@@ -191,7 +191,7 @@ export default function App() {
             <FoodScreen t={t} screen={screen} />
           </div>
           <div hidden={screen !== 'gym'}>
-            <GymScreen t={t} screen={screen} />
+            <GymScreen t={t} screen={screen} usuario={usuario} />
           </div>
           <div hidden={screen !== 'progress'}>
             <ProgressScreen t={t} screen={screen} />

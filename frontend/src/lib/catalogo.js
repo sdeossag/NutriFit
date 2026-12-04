@@ -30,6 +30,8 @@ function preparar(datos) {
     grupoMusculo: Object.fromEntries(datos.musculos.map(m => [m.id, m.grupo])),
     ejercicios,
     porId: Object.fromEntries(ejercicios.map(e => [e.id, e])),
+    // "jalon mag" → 'jalon-mag': para reconocer un nombre exacto (o un alias) sin buscar
+    porClave: Object.fromEntries(ejercicios.flatMap(e => e.claves.map(c => [c.join(' '), e.id]))),
   }
 }
 
@@ -109,4 +111,55 @@ export function textoMusculos(catalogo, { primarios = [], secundarios = [] } = {
   const p = primarios.map((m, i) => (i ? nombre(m).toLowerCase() : nombre(m))).join(', ')
   const s = secundarios.map(m => nombre(m).toLowerCase()).join(', ')
   return s ? `${p} · ${s}` : p
+}
+
+// ── Mapa muscular ──────────────────────────────────────────────────────────
+// Misma regla que api/mapa.py: cada serie suma 1 a los músculos principales y
+// ½ a los secundarios. Meta orientativa: ~10 series por músculo a la semana.
+export const META_SERIES = 10
+
+// Escalones de verde del mapa: se distinguen mejor que un degradado continuo
+export const NIVELES = [
+  { desde: 10, opacidad: 1, texto: '10+' },
+  { desde: 6, opacidad: 0.78, texto: '6–9' },
+  { desde: 3, opacidad: 0.55, texto: '3–5' },
+  { desde: 0.5, opacidad: 0.32, texto: '1–2' },
+]
+export const opacidadDe = (series) => NIVELES.find(n => series >= n.desde)?.opacidad ?? 0
+
+// Qué es un ejercicio de una rutina: lo dice la biblioteca (por nombre); si no
+// está ahí pero el nombre es tal cual uno del catálogo, ese.
+export function enlaceDe(catalogo, biblioteca, nombre) {
+  const p = biblioteca.get(String(nombre).toLowerCase())
+  if (p) return { enlace: p.catalogo || '', propios: p.musculos ?? null }
+  return { enlace: catalogo?.porClave[normalizar(nombre).join(' ')] ?? '', propios: null }
+}
+
+// entradas: [{ nombre, enlace, propios, series }] → { musculos: {clave: series}, cardio, aportes: {clave: [{nombre, series}]} }
+export function seriesPorMusculo(catalogo, entradas) {
+  const musculos = {}, aportes = {}
+  let cardio = 0
+  const sumar = (clave, n, nombre) => {
+    musculos[clave] = (musculos[clave] ?? 0) + n
+    const lista = (aportes[clave] ??= [])
+    const previo = lista.find(a => a.nombre === nombre)
+    if (previo) previo.series += n
+    else lista.push({ nombre, series: n })
+  }
+  for (const { nombre, enlace, propios, series } of entradas) {
+    if (grupoDe(catalogo, enlace, propios) === 'Cardio') { cardio++; continue }
+    const m = musculosDe(catalogo, enlace, propios)
+    const n = Math.max(Number(series) || 0, 0)
+    if (!n) continue
+    m.primarios.forEach(c => sumar(c, n, nombre))
+    m.secundarios.forEach(c => sumar(c, n / 2, nombre))
+  }
+  for (const lista of Object.values(aportes)) lista.sort((a, b) => b.series - a.series)
+  return { musculos, cardio, aportes }
+}
+
+// "8", "4.5" → "8", "4½": las mitades se leen mejor así
+export const textoSeries = (n) => {
+  const entero = Math.floor(n + 1e-9)
+  return n - entero >= 0.5 - 1e-9 ? (entero ? `${entero}½` : '½') : String(entero)
 }
