@@ -1755,3 +1755,166 @@ class TendenciaCalidadTests(Base):
             r = self.api.get('/api/progreso-completo/')
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.data['calidad']['dias_con_dato'], 1)
+
+
+class CatalogoTests(Base):
+    """Catálogo común de ejercicios: enlaces, músculos y comparación por ejercicio."""
+
+    def test_catalogo_bien_armado(self):
+        from . import catalogo
+        from .ejercicios import BASE
+        dueno = {}
+        for e in catalogo.EJERCICIOS.values():
+            self.assertIn(e['familia'], catalogo.FAMILIAS, e['id'])
+            for m in e['primarios'] + e['secundarios']:
+                self.assertIn(m, catalogo.MUSCULOS, e['id'])
+            self.assertFalse(set(e['primarios']) & set(e['secundarios']), e['id'])
+            self.assertTrue(e['primarios'] or e['grupo'] == 'Cardio', e['id'])
+            for texto in [e['nombre'], *e['alias']]:
+                clave = catalogo.normalizar(texto)
+                # Un mismo texto no puede llevar a dos ejercicios distintos
+                self.assertEqual(dueno.setdefault(clave, e['id']), e['id'], clave)
+        for nombre, enlace, _, _ in BASE:
+            self.assertEqual(catalogo.buscar(nombre), (enlace, 1.0), nombre)
+
+    def test_buscar_nombres_escritos_a_mano(self):
+        from .catalogo import POSIBLE, SEGURO, buscar
+        seguros = {
+            'Remo mancuerna': 'remo-mancuerna', 'Curl bíceps': 'curl-biceps', 'Tríceps polea': 'triceps-polea',
+            'Pec fly': 'aperturas-maquina', 'Natación libre': 'natacion', 'Extensión cuádricep': 'extension-cuadriceps',
+            'Jalón al pecho agarre MAG': 'jalon-mag', 'Lat pulldown MAG': 'jalon-mag', 'jalom al pecho': 'jalon-pecho',
+            'Caminadora 20 min': 'caminadora', 'Sentadilla búlgara': 'sentadilla-bulgara', 'face pulls': 'face-pull',
+        }
+        for nombre, esperado in seguros.items():
+            enlace, confianza = buscar(nombre)
+            self.assertEqual(enlace, esperado, nombre)
+            self.assertGreaterEqual(confianza, SEGURO, nombre)
+        # Parecido pero no igual: se sugiere, no se enlaza solo
+        enlace, confianza = buscar('Hip thrust con banda')
+        self.assertEqual(enlace, 'hip-thrust')
+        self.assertTrue(POSIBLE <= confianza < SEGURO)
+        self.assertEqual(buscar('Fútbol')[0], None)
+
+    def test_biblioteca_base_enlazada_con_musculos(self):
+        datos = self.api.get('/api/ejercicios/').data
+        self.assertTrue(all(e['catalogo'] for e in datos))
+        jalon = next(e for e in datos if e['nombre'] == 'Jalón al pecho')
+        self.assertEqual((jalon['catalogo'], jalon['musculo']), ('jalon-pecho', 'Espalda'))
+        self.assertEqual(jalon['musculos']['primarios'], ['dorsales'])
+        self.assertIn('biceps', jalon['musculos']['secundarios'])
+
+    def test_crear_enlazado_propio_o_automatico(self):
+        self.api.get('/api/ejercicios/')
+        r = self.api.post('/api/ejercicios/', {'nombre': 'Jalón MAG', 'catalogo': 'jalon-mag', 'musculo': 'Brazos'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual((r.data['nombre'], r.data['catalogo'], r.data['musculo']), ('Jalón MAG', 'jalon-mag', 'Espalda'))
+        self.assertEqual(r.data['catalogo_nombre'], 'Jalón agarre MAG')
+        # Sin decir nada y con un nombre claro: se enlaza solo
+        r = self.api.post('/api/ejercicios/', {'nombre': 'Lat pulldown supino'}, format='json')
+        self.assertEqual(r.data['catalogo'], 'jalon-supino')
+        # Propio: músculos limpios (sin claves inventadas ni repetidas) y grupo derivado
+        r = self.api.post('/api/ejercicios/', {'nombre': 'Patada de rana', 'catalogo': '', 'musculos': {
+            'primarios': ['gluteos', 'hackeo', 'GLUTEOS'], 'secundarios': ['isquios', 'gluteos']}}, format='json')
+        self.assertEqual((r.data['catalogo'], r.data['musculo']), ('', 'Piernas'))
+        self.assertEqual(r.data['musculos'], {'primarios': ['gluteos'], 'secundarios': ['isquios']})
+        r = self.api.post('/api/ejercicios/', {'nombre': 'Spinning con amigos', 'catalogo': '', 'musculos': {'primarios': ['cardio', 'cuadriceps']}}, format='json')
+        self.assertEqual((r.data['musculo'], r.data['musculos']['primarios']), ('Cardio', ['cardio']))
+        r = self.api.post('/api/ejercicios/', {'nombre': 'Otro', 'catalogo': 'no-existe'}, format='json')
+        self.assertEqual(r.status_code, 400)
+
+    def test_cambiar_enlace_actualiza_rutinas_e_historial(self):
+        self.api.get('/api/ejercicios/')
+        propio = self.api.post('/api/ejercicios/', {'nombre': 'Mi jalón raro', 'catalogo': '',
+                                                    'musculos': {'primarios': ['biceps']}}, format='json').data
+        self.assertEqual(propio['musculo'], 'Brazos')
+        rutina = self.api.post('/api/rutinas/', {'nombre': 'Espalda', 'ejercicios': [{'nombre': 'Mi jalón raro', 'musculo': 'Brazos'}]}, format='json').data
+        EjercicioLog.objects.create(sesion=self.sesion(HOY), nombre='Mi jalón raro', reps='10', peso_kg=50)
+
+        r = self.api.patch(f"/api/ejercicios/{propio['id']}/", {'catalogo': 'jalon-mag'}, format='json')
+        self.assertEqual((r.data['catalogo'], r.data['musculo']), ('jalon-mag', 'Espalda'))
+        self.assertEqual(EjercicioLog.objects.get().catalogo, 'jalon-mag')
+        self.assertEqual(Rutina.objects.get(id=rutina['id']).ejercicios[0]['musculo'], 'Espalda')
+        # Volver a propio: el historial deja de contar como jalón MAG
+        r = self.api.patch(f"/api/ejercicios/{propio['id']}/", {'catalogo': '', 'musculos': {'primarios': ['dorsales']}}, format='json')
+        self.assertEqual((r.data['catalogo'], r.data['musculos']['primarios']), ('', ['dorsales']))
+        self.assertEqual(EjercicioLog.objects.get().catalogo, '')
+        # Músculos sueltos a uno enlazado no cuentan: manda el catálogo
+        self.api.patch(f"/api/ejercicios/{propio['id']}/", {'catalogo': 'jalon-pecho'}, format='json')
+        r = self.api.patch(f"/api/ejercicios/{propio['id']}/", {'musculos': {'primarios': ['pantorrillas']}}, format='json')
+        self.assertEqual(r.data['musculos']['primarios'], ['dorsales'])
+
+    def test_guardar_sesion_enlaza_cada_ejercicio(self):
+        self.api.get('/api/ejercicios/')
+        self.api.post('/api/ejercicios/', {'nombre': 'Jalón MAG', 'catalogo': 'jalon-mag'}, format='json')
+        r = self.api.post('/api/sesiones/registrar/', {'fecha': '2026-09-22', 'ejercicios': [
+            {'nombre': 'jalón mag', 'peso_kg': 55},          # de la biblioteca (lo que decidió la persona)
+            {'nombre': 'Remo mancuerna', 'peso_kg': 20},     # solo en una rutina vieja: parecido seguro
+            {'nombre': 'Fútbol', 'reps': '60 min'},          # nada parecido: queda sin enlace
+        ]}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        enlaces = dict(EjercicioLog.objects.values_list('nombre', 'catalogo'))
+        self.assertEqual(enlaces, {'jalón mag': 'jalon-mag', 'Remo mancuerna': 'remo-mancuerna', 'Fútbol': ''})
+
+    def test_catalogo_para_la_app(self):
+        r = self.api.get('/api/ejercicios/catalogo/')
+        self.assertEqual(r.status_code, 200)
+        self.assertGreater(len(r.data['ejercicios']), 100)
+        self.assertEqual(len(r.data['musculos']), 17)
+        self.assertTrue(r.data['version'])
+        self.assertIn('max-age', r['Cache-Control'])
+        self.assertEqual(APIClient().get('/api/ejercicios/catalogo/').status_code, 401)
+
+    def test_detectar_musculos_con_ia(self):
+        with mock.patch('api.ejercicios._pedir_musculos_ia', return_value={
+                'primarios': ['gluteos', 'inventado'], 'secundarios': ['isquios', 'lumbar', 'a', 'b']}) as ia:
+            r = self.api.post('/api/ejercicios/musculos/', {'nombre': 'Patada "de\nrana"'}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data, {'primarios': ['gluteos'], 'secundarios': ['isquios', 'lumbar']})
+        self.assertEqual(ia.call_args[0][0], 'Patada de rana')   # sin comillas ni saltos dentro del prompt
+        self.assertEqual(self.api.post('/api/ejercicios/musculos/', {'nombre': 'ab'}, format='json').status_code, 400)
+
+    def test_detectar_musculos_tiene_limite_diario(self):
+        from django.core.cache import cache
+        cache.clear()
+        with mock.patch('api.ejercicios.LIMITE_IA_DIA', 2), \
+             mock.patch('api.ejercicios._pedir_musculos_ia', return_value={'primarios': ['pecho']}) as ia:
+            codigos = [self.api.post('/api/ejercicios/musculos/', {'nombre': f'Press raro {i}'}, format='json').status_code for i in range(3)]
+        self.assertEqual(codigos, [200, 200, 429])
+        self.assertEqual(ia.call_count, 2)
+        cache.clear()
+
+    def test_rutina_de_bruce_enlaza_lo_nuevo(self):
+        ia = {'rutinas': [{'clave': 'A', 'nombre': 'Torso', 'emoji': '💪', 'ejercicios': [
+                  {'nombre': 'Remo invertido', 'musculo': 'Espalda', 'series': 3, 'reps': '10'},
+                  {'nombre': 'Burpee con salto raro', 'musculo': 'Cardio', 'series': 3, 'reps': '10'}]}],
+              'semana': {'0': 'A'}, 'explicacion': ''}
+        with mock.patch('api.rutinas._pedir_rutina_ia', return_value=ia):
+            self.api.post('/api/rutinas/generar/', {'dias': [0], 'minutos': 45, 'lugar': 'gym', 'nivel': 'principiante'}, format='json')
+        from .models import EjercicioPersonalizado
+        nuevos = dict(EjercicioPersonalizado.objects.filter(usuario=self.user, custom=True).values_list('nombre', 'catalogo'))
+        self.assertEqual(nuevos, {'Remo invertido': 'remo-invertido', 'Burpee con salto raro': ''})
+
+    def test_comando_enlaza_bibliotecas_e_historial(self):
+        from django.core.management import call_command
+        from io import StringIO
+        from .models import EjercicioPersonalizado
+        # Una biblioteca de antes del catálogo: nada enlazado
+        for nombre, grupo in (('Jalón al pecho', 'Espalda'), ('Jalón MAG', 'Espalda'), ('Mi invento', 'Personalizado')):
+            EjercicioPersonalizado.objects.create(usuario=self.user, nombre=nombre, musculo=grupo)
+        self.user.biblioteca_creada = True
+        self.user.save(update_fields=['biblioteca_creada'])
+        EjercicioLog.objects.create(sesion=self.sesion(HOY), nombre='Jalón MAG', reps='10', peso_kg=50)
+
+        salida = StringIO()
+        call_command('enlazar_ejercicios', stdout=salida)            # solo el reporte
+        self.assertIn('Mi invento → queda propio', salida.getvalue())
+        self.assertFalse(EjercicioPersonalizado.objects.exclude(catalogo='').exists())
+
+        respuesta_ia = {'Mi invento': {'catalogo': '', 'musculos': {'primarios': ['gluteos'], 'secundarios': []}}}
+        with mock.patch('api.management.commands.enlazar_ejercicios._pedir_ia', return_value=respuesta_ia):
+            call_command('enlazar_ejercicios', '--ia', '--aplicar', stdout=StringIO())
+        final = {e.nombre: (e.catalogo, e.musculo, e.musculos) for e in EjercicioPersonalizado.objects.all()}
+        self.assertEqual(final['Jalón al pecho'][0], 'jalon-pecho')
+        self.assertEqual(final['Jalón MAG'][0], 'jalon-mag')
+        self.assertEqual(final['Mi invento'], ('', 'Piernas', {'primarios': ['gluteos'], 'secundarios': []}))
+        self.assertEqual(EjercicioLog.objects.get().catalogo, 'jalon-mag')

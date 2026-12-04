@@ -384,6 +384,7 @@ def generar(request):
     Body: { dias: [0, 2, 4], minutos: 30|45|60|90, lugar: gym|casa, nivel }"""
     import json
     import requests
+    from . import catalogo
     from .ejercicios import asegurar_biblioteca
     from .models import EjercicioPersonalizado
     from .views import _respuesta_error_groq
@@ -442,8 +443,12 @@ def generar(request):
             for e in rutina.ejercicios:
                 n = e['nombre'].lower()
                 if n not in biblioteca and n not in nuevos:
-                    nuevos[n] = EjercicioPersonalizado(usuario=request.user, nombre=e['nombre'], musculo=e['musculo'],
-                                                       series=e['series'], reps=e['reps'], peso='—', color='', custom=True)
+                    # Si es claramente uno del catálogo, queda enlazado (con sus músculos) sin gastar tokens
+                    enlace = catalogo.enlace_seguro(e['nombre'])
+                    grupo = catalogo.EJERCICIOS[enlace]['grupo'] if enlace else e['musculo']
+                    nuevos[n] = EjercicioPersonalizado(usuario=request.user, nombre=e['nombre'], musculo=grupo,
+                                                       series=e['series'], reps=e['reps'], peso='—', color='',
+                                                       custom=True, catalogo=enlace)
         EjercicioPersonalizado.objects.bulk_create(nuevos.values())
         # Días elegidos: su rutina. Los demás: descanso.
         antes = _semana_dict(request.user)
