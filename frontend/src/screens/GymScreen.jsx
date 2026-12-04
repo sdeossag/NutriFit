@@ -1724,6 +1724,7 @@ export default function GymScreen({ t, screen, usuario }) {
         setPool={setPool}
         colorMusculo={(m) => COLORES_MUSCULO[m]?.text ?? 'var(--label-2)'}
         onCambioRutinas={recargarRutinas}
+        sexo={usuario?.sexo}
       />
       <GenerarSheet
         open={generarAbierto}

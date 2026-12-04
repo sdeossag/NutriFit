@@ -1954,3 +1954,62 @@ class MapaMuscularTests(Base):
         self.assertIn('dorsales 4, bíceps 2', texto)
         self.assertIn('sin trabajar: pecho', texto)
         self.assertNotIn('dorsales,', texto.split('sin trabajar:')[1])
+
+
+class TecnicaEjerciciosTests(Base):
+    """La ficha de cada ejercicio: cómo se hace, en la biblioteca y en el chat de Bruce."""
+
+    def test_cada_ejercicio_del_catalogo_tiene_su_ficha(self):
+        from . import catalogo, tecnica
+        self.assertEqual(set(tecnica.FAMILIAS), set(catalogo.FAMILIAS))
+        self.assertTrue(set(tecnica.EJERCICIOS) <= set(catalogo.EJERCICIOS))   # sin variantes huérfanas
+        for id_, t in tecnica.TECNICAS.items():
+            self.assertTrue(3 <= len(t['pasos']) <= 5, id_)
+            self.assertTrue(1 <= len(t['errores']) <= 3, id_)
+            self.assertTrue(t['seguridad'], id_)
+            for texto in [*t['pasos'], *t['errores'], t['seguridad']]:
+                self.assertLessEqual(len(texto), 120, (id_, texto))
+        # Los pasos sueltos que cambia una variante reemplazan, no se suman
+        self.assertEqual(len(tecnica.tecnica_de('press-banca-inclinado')['pasos']), 4)
+        self.assertIn('30–45°', tecnica.tecnica_de('press-banca-inclinado')['pasos'][0])
+
+    def test_endpoint_con_version(self):
+        r = self.api.get('/api/ejercicios/tecnica/')
+        self.assertEqual(r.status_code, 200)
+        self.assertIn('sentadilla-bulgara', r.data['ejercicios'])
+        self.assertIn('no-cache', r['Cache-Control'])
+        r2 = self.api.get('/api/ejercicios/tecnica/', HTTP_IF_NONE_MATCH=r['ETag'])
+        self.assertEqual(r2.status_code, 304)
+        self.assertEqual(APIClient().get('/api/ejercicios/tecnica/').status_code, 401)
+
+    def test_reconoce_cuando_preguntan_como_se_hace(self):
+        from .tecnica import ejercicio_pedido
+        self.assertEqual(ejercicio_pedido('¿Cómo se hace el peso muerto rumano?'), 'peso-muerto-rumano')  # la frase más larga
+        self.assertEqual(ejercicio_pedido('como hago una sentadilla bulgara'), 'sentadilla-bulgara')
+        self.assertEqual(ejercicio_pedido('qué músculos trabaja el hip thrust'), 'hip-thrust')
+        self.assertEqual(ejercicio_pedido('cómo hago remo'), 'remo-mancuerna')        # por la familia
+        self.assertIsNone(ejercicio_pedido('hice sentadilla hoy, me fue bien'))      # no pregunta cómo
+        self.assertIsNone(ejercicio_pedido('cómo hago para bajar de peso'))
+        self.assertIsNone(ejercicio_pedido('cómo hago para correr más'))              # el cardio no lleva ficha
+
+    def test_bruce_muestra_la_ficha(self):
+        from .models import SesionChat
+        chat = SesionChat.objects.create(usuario=self.user)
+        with en(HOY), mock.patch('api.views._groq_mensaje', return_value={'content': 'Pecho afuera y codos a 45°.'}) as ia:
+            r = self.api.post(f'/api/chat/{chat.id}/mensaje/', {'mensaje': '¿cómo se hace el press banca?'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['mensaje_bruce']['acciones'],
+                         [{'tipo': 'ejercicio', 'id': 'press-banca-plano', 'nombre': 'Press banca plano'}])
+        sistema = ia.call_args.args[0]['messages'][0]['content']
+        self.assertIn('FICHA QUE VE DEBAJO DE TU MENSAJE: Press banca plano', sistema)
+        # En la charla siguiente Bruce sabe que ya la mostró, y sin pregunta de técnica no hay ficha
+        with en(HOY), mock.patch('api.views._groq_mensaje', return_value={'content': 'De nada.'}) as ia:
+            r = self.api.post(f'/api/chat/{chat.id}/mensaje/', {'mensaje': 'gracias'}, format='json')
+        self.assertEqual(r.data['mensaje_bruce']['acciones'], [])
+        historial = [m['content'] for m in ia.call_args.args[0]['messages']]
+        self.assertIn('[Le mostré la ficha de Press banca plano]', historial[-2])
+        self.assertNotIn('FICHA QUE VE', historial[0])
+
+    def test_si_falla_la_ia_igual_llega_la_ficha(self):
+        from .chat_plan import resumen
+        self.assertIn('cómo se hace Remo con mancuerna', resumen([{'tipo': 'ejercicio', 'id': 'remo-mancuerna', 'nombre': 'Remo con mancuerna'}]))

@@ -5,48 +5,16 @@
 // para no engordar la app: ~20 KB comprimidos la primera vez que se ve el mapa.
 // Aquí solo se decide el color: gris para lo no trabajado y verde por
 // escalones (lib/catalogo.js · NIVELES) para lo trabajado.
-import { memo, useEffect, useState } from 'react'
+import { memo } from 'react'
 import { opacidadDe } from '../lib/catalogo'
+import { MUSCULOS_PARTE as MUSCULOS, useTrazos } from '../lib/cuerpo/partes'
 
 const NEUTRO = 'rgba(235, 235, 245, 0.13)'    // músculo sin trabajar
 const PIEL = 'rgba(235, 235, 245, 0.07)'      // cabeza, manos, rodillas, pies
 const PELO = 'rgba(235, 235, 245, 0.16)'
 const CONTORNO = 'rgba(235, 235, 245, 0.16)'
 
-// Partes del dibujo → músculos del catálogo. Un deltoide del dibujo junta
-// cabezas: se pinta con la más trabajada de las que se ven desde ese lado.
-const MUSCULOS = {
-  frente: {
-    chest: ['pecho'], deltoids: ['deltoide_anterior', 'deltoide_lateral'], biceps: ['biceps'], triceps: ['triceps'],
-    forearm: ['antebrazo'], abs: ['abdomen'], obliques: ['oblicuos'], trapezius: ['trapecio'],
-    quadriceps: ['cuadriceps'], adductors: ['aductores'], calves: ['pantorrillas'],
-  },
-  espalda: {
-    trapezius: ['trapecio'], deltoids: ['deltoide_posterior', 'deltoide_lateral'], 'upper-back': ['dorsales'],
-    'lower-back': ['lumbar'], triceps: ['triceps'], forearm: ['antebrazo'], gluteal: ['gluteos'],
-    hamstring: ['isquios'], adductors: ['aductores'], calves: ['pantorrillas'],
-  },
-}
 const SIN_MUSCULO = { hair: PELO }   // el resto (cabeza, cuello, manos, rodillas, tibial, pies): PIEL
-
-// ── Carga de los trazos (una vez por sexo y sesión) ──
-const cache = {}
-const listos = {}
-const cargar = (clave) => (cache[clave] ??= (clave === 'F' ? import('../lib/cuerpo/mujer.js') : import('../lib/cuerpo/hombre.js'))
-  .then(m => (listos[clave] = m.default))
-  .catch(e => { delete cache[clave]; throw e }))
-
-function useTrazos(sexo) {
-  const clave = sexo === 'F' ? 'F' : 'M'
-  const [, setListo] = useState(0)
-  useEffect(() => {
-    if (listos[clave]) return
-    let vivo = true
-    cargar(clave).then(() => { if (vivo) setListo(n => n + 1) }).catch(() => {})
-    return () => { vivo = false }
-  }, [clave])
-  return listos[clave] ?? null
-}
 
 const medidas = (viewBox, alto) => {
   const [, , w, h] = viewBox.split(' ').map(Number)

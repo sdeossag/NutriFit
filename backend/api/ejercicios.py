@@ -29,7 +29,7 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from . import catalogo
+from . import catalogo, tecnica
 from .models import EjercicioLog, EjercicioPersonalizado, Rutina, UsoIA
 from .rutinas import peso_con_punto
 
@@ -247,17 +247,28 @@ def resolver_catalogo(user, nombres):
 
 # ── Catálogo y detección de músculos ───────────────────────────────────────
 
-@api_view(['GET'])
-@permission_classes([IsAuthenticated])
-def catalogo_view(request):
+def _fijo(request, version, datos):
     # Cambia solo con un deploy. El navegador lo guarda, pero pregunta cada vez
     # por la versión: si no cambió, la respuesta es un 304 vacío.
-    etag = f'"{catalogo.VERSION}"'
+    etag = f'"{version}"'
     pedidas = [v.strip().removeprefix('W/') for v in request.headers.get('If-None-Match', '').split(',')]
-    respuesta = HttpResponseNotModified() if etag in pedidas else Response(catalogo.datos_app())
+    respuesta = HttpResponseNotModified() if etag in pedidas else Response(datos())
     respuesta['Cache-Control'] = 'private, no-cache'
     respuesta['ETag'] = etag
     return respuesta
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def catalogo_view(request):
+    return _fijo(request, catalogo.VERSION, catalogo.datos_app)
+
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def tecnica_view(request):
+    """Cómo se hace cada ejercicio del catálogo (la ficha de la biblioteca y de Bruce)."""
+    return _fijo(request, tecnica.VERSION, tecnica.datos_app)
 
 
 def _pedir_musculos_ia(nombre):
