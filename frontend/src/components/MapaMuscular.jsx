@@ -158,7 +158,7 @@ export function MapaSheet({ open, onClose, datos, titulo, sexo, catalogo }) {
     >
       <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
         <p className='nf-footnote' style={{ textAlign: 'center', margin: '0 0 16px' }}>{titulo}</p>
-        <CuerpoMuscular valores={datos.musculos} alto={230} gap={20} sexo={sexo} etiquetas seleccionado={elegido} onMusculo={tocar} />
+        <CuerpoMuscular valores={datos.musculos} alto={270} gap={16} sexo={sexo} etiquetas seleccionado={elegido} onMusculo={tocar} />
         <Leyenda />
         {datos.cardio > 0 && (
           <p className='nf-caption' style={{ textAlign: 'center', marginTop: '6px' }}>
