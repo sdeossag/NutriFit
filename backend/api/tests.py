@@ -908,6 +908,15 @@ class BibliotecaTests(Base):
         self.assertEqual(r.data['usado_en'], ['Glúteo'])
         self.assertEqual(Rutina.objects.get().ejercicios[0]['nombre'], 'Hip thrust con banda')  # la rutina lo conserva
 
+    def test_peso_escrito_con_coma_queda_con_punto(self):
+        # El teclado del iPhone en español solo trae coma: todo se guarda con punto
+        self.api.get('/api/ejercicios/')
+        nuevo = self.api.post('/api/ejercicios/', {'nombre': 'Curl araña', 'peso': '12,5 kg'}, format='json').data
+        self.assertEqual(nuevo['peso'], '12.5 kg')
+        r = self.api.post('/api/rutinas/', {'nombre': 'Brazo', 'ejercicios': [
+            {'nombre': 'Curl araña', 'peso': '10,5–12,5 kg'}, {'nombre': 'Plancha', 'peso': '3, 4 o 5'}]}, format='json')
+        self.assertEqual([e['peso'] for e in r.data['ejercicios']], ['10.5–12.5 kg', '3, 4 o 5'])
+
 
 class GenerarRutinaTests(Base):
     def test_bruce_arma_la_semana(self):

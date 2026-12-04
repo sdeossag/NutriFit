@@ -9,6 +9,7 @@ import Segmented from '../components/Segmented'
 import CalidadSemana, { TendenciaCalidad } from '../components/CalidadSemana'
 import { toast } from '../lib/toast'
 import { haptic, useEntrada } from '../lib/motion'
+import { aNumero, limpiarNumero } from '../lib/numeros'
 import bruceFace from '../assets/bruce-face.webp'
 
 const C = {
@@ -853,7 +854,7 @@ export default function ProgressScreen({ t, screen }) {
   }, [screen])
 
   const guardarPeso = async () => {
-    const kg = parseFloat(nuevoPeso)
+    const kg = aNumero(nuevoPeso)
     if (!kg || kg < 30 || kg > 300) {
       toast.error('Escribe un peso entre 30 y 300 kg')
       return
@@ -1007,12 +1008,12 @@ export default function ProgressScreen({ t, screen }) {
                 style={{ display: 'flex', gap: '6px' }}
               >
                 <input
-                  type='number' inputMode='decimal' step='0.1' enterKeyHint='done'
+                  type='text' inputMode='decimal' enterKeyHint='done' autoComplete='off'
                   className='nf-input nf-num'
                   value={nuevoPeso}
                   placeholder={pesoActual ? String(pesoActual) : '70.0'}
                   aria-label='Registrar peso de hoy en kilogramos'
-                  onChange={e => setNuevoPeso(e.target.value)}
+                  onChange={e => setNuevoPeso(limpiarNumero(e.target.value, 1))}
                   style={{ width: 0, flex: 1, minHeight: '40px', padding: '8px 10px' }}
                 />
                 <button type='submit' disabled={guardando || !nuevoPeso} className='nf-btn nf-btn--primary' style={{ minHeight: '40px', padding: '0 12px' }}>

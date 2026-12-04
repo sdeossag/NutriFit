@@ -17,6 +17,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from .models import EjercicioLog, EjercicioPersonalizado, Rutina
+from .rutinas import peso_con_punto
 
 COLOR_HEX = re.compile(r'#[0-9a-fA-F]{6}')
 MAX_EJERCICIOS = 200
@@ -88,6 +89,8 @@ def _datos(data, parcial):
     for k, largo, defecto in (('reps', 50, '10'), ('peso', 50, '—')):
         if k in data:
             campos[k] = str(data.get(k) or defecto).strip()[:largo] or defecto
+    if 'peso' in campos:
+        campos['peso'] = peso_con_punto(campos['peso'])
     if 'color' in data:
         color = str(data.get('color') or '')
         if color and not COLOR_HEX.fullmatch(color):

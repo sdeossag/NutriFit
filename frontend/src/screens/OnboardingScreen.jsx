@@ -5,6 +5,7 @@ import { haptic, prefersReducedMotion } from '../lib/motion'
 import { ALIMENTOS_OPCIONES, NO_GUSTADOS_OPCIONES, RESTRICCIONES_OPCIONES } from '../constants/alimentacion'
 import bruceTuxedo from '../assets/bruce-tuxedo.webp'
 import bruceMuyfeliz from '../assets/bruce-tuxedo-muyfeliz.webp'
+import { aNumero, limpiarNumero } from '../lib/numeros'
 
 // ── Opciones ──────────────────────────────────────────────────────────────────
 
@@ -83,13 +84,13 @@ function Chip({ activo, onClick, children, tint = 'var(--green)' }) {
   )
 }
 
-function CampoNumero({ value, onChange, placeholder, unidad, inputMode, min, max, step, label }) {
+function CampoNumero({ value, onChange, placeholder, unidad, decimales = 0, label }) {
   return (
     <label style={{ position: 'relative', display: 'block' }}>
       <input
-        type='number' inputMode={inputMode} enterKeyHint='next'
-        value={value} onChange={onChange} placeholder={placeholder}
-        min={min} max={max} step={step} aria-label={label}
+        type='text' inputMode={decimales ? 'decimal' : 'numeric'} enterKeyHint='next' autoComplete='off'
+        value={value} onChange={e => onChange(limpiarNumero(e.target.value, decimales))} placeholder={placeholder}
+        aria-label={label}
         autoFocus
         className='nf-input nf-num'
         style={{ fontSize: '40px', fontWeight: 700, letterSpacing: '-0.02em', textAlign: 'center', minHeight: '88px', borderRadius: '20px', paddingRight: '56px', paddingLeft: '56px' }}
@@ -309,9 +310,9 @@ export default function OnboardingScreen({ usuario, onComplete }) {
       const payload = {
         ...datos,
         velocidad_objetivo: datos.objetivo === 'mantener' ? 'moderado' : datos.velocidad_objetivo,
-        estatura_cm:      parseInt(datos.estatura_cm),
-        peso_inicial_kg:  parseFloat(datos.peso_inicial_kg),
-        peso_objetivo_kg: datos.peso_objetivo_kg ? parseFloat(datos.peso_objetivo_kg) : null,
+        estatura_cm:      Math.round(aNumero(datos.estatura_cm)),
+        peso_inicial_kg:  aNumero(datos.peso_inicial_kg),
+        peso_objetivo_kg: datos.peso_objetivo_kg ? aNumero(datos.peso_objetivo_kg) : null,
         restricciones_dieta: datos.restricciones_dieta.filter(r => r !== 'ninguna'),
       }
       const actualizado = await completarOnboarding(payload)
@@ -332,7 +333,7 @@ export default function OnboardingScreen({ usuario, onComplete }) {
 
   // Mismo ritmo que usa el servidor: un porcentaje del peso por semana
   const ritmoPerdida = (pct) => {
-    const kg = parseFloat(datos.peso_inicial_kg) * pct / 100
+    const kg = aNumero(datos.peso_inicial_kg) * pct / 100
     return kg ? `~${kg.toLocaleString('es-CO', { maximumFractionDigits: 1 })} kg/sem` : `${pct} % de tu peso por semana`
   }
 
@@ -411,8 +412,8 @@ export default function OnboardingScreen({ usuario, onComplete }) {
           <>
             <Titulo sub='En centímetros'>¿Cuánto mides?</Titulo>
             <CampoNumero
-              value={datos.estatura_cm} onChange={e => set('estatura_cm', e.target.value)}
-              placeholder='175' unidad='cm' inputMode='numeric' min={100} max={250} label='Estatura en centímetros'
+              value={datos.estatura_cm} onChange={v => set('estatura_cm', v)}
+              placeholder='175' unidad='cm' label='Estatura en centímetros'
             />
             <Continuar onClick={avanzar} disabled={!datos.estatura_cm || datos.estatura_cm < 100} />
           </>
@@ -423,8 +424,8 @@ export default function OnboardingScreen({ usuario, onComplete }) {
           <>
             <Titulo sub='Tu peso actual en kilogramos'>¿Cuánto pesas ahora?</Titulo>
             <CampoNumero
-              value={datos.peso_inicial_kg} onChange={e => set('peso_inicial_kg', e.target.value)}
-              placeholder='70.0' unidad='kg' inputMode='decimal' min={30} max={250} step={0.1} label='Peso en kilogramos'
+              value={datos.peso_inicial_kg} onChange={v => set('peso_inicial_kg', v)}
+              placeholder='70.0' unidad='kg' decimales={1} label='Peso en kilogramos'
             />
             <Continuar onClick={avanzar} disabled={!datos.peso_inicial_kg || datos.peso_inicial_kg < 30} />
           </>

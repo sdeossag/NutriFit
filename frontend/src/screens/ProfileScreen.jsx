@@ -14,6 +14,7 @@ import { FilaPreferencia, PaginaPreferencia } from '../components/Preferencias'
 import { FilaNotificaciones, PaginaNotificaciones } from '../components/Notificaciones'
 import { FilaMemorias, PaginaMemorias } from '../components/MemoriasBruce'
 import { fotoAJpeg } from '../lib/imagen'
+import { aNumero, limpiarNumero } from '../lib/numeros'
 
 // ── helpers UI ────────────────────────────────────────────────────────────
 
@@ -73,13 +74,23 @@ function PillGroup({ options, value, onChange, color = 'var(--green)' }) {
   )
 }
 
-function NumInput({ value, onChange, min, max, unit, color = 'var(--label)', label }) {
+// Mientras se escribe se guarda el texto tal cual ("70." o "70,"): si se pasara
+// a número en cada tecla, el separador decimal desaparecería antes del siguiente dígito
+function NumInput({ value, onChange, unit, color = 'var(--label)', label, decimales = 0 }) {
+  const [texto, setTexto] = useState(null)
   return (
     <label style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
       <input
-        type='number' inputMode='decimal' value={value ?? ''} min={min} max={max}
+        type='text' inputMode={decimales ? 'decimal' : 'numeric'} autoComplete='off'
+        value={texto ?? value ?? ''}
         aria-label={label}
-        onChange={e => onChange(e.target.value === '' ? '' : Number(e.target.value))}
+        onFocus={() => setTexto(value == null ? '' : String(value))}
+        onBlur={() => setTexto(null)}
+        onChange={e => {
+          const t = limpiarNumero(e.target.value, decimales)
+          setTexto(t)
+          onChange(t === '' ? '' : aNumero(t))
+        }}
         className='nf-input nf-num'
         style={{
           '--tint': color,
@@ -419,13 +430,13 @@ export default function ProfileScreen({ setUsuario, onLogout, lang, setLang }) {
       {/* ── Datos físicos ── */}
       <Section label='Datos físicos' footer='Si cambias tu peso actual, queda registrado con fecha de hoy en tu progreso.'>
         {[
-          { key: 'estatura_cm',      label: 'Estatura',      unit: 'cm', color: 'var(--blue)',   icon: <IconRuler  size={18} />, min: 100, max: 250 },
-          { key: 'peso_actual',      label: 'Peso actual',   unit: 'kg', color: 'var(--green)',  icon: <IconWeight size={18} />, min: 30,  max: 300 },
-          { key: 'peso_objetivo_kg', label: 'Peso objetivo', unit: 'kg', color: 'var(--orange)', icon: <IconTarget size={18} />, min: 30,  max: 300 },
-        ].map(({ key, label, unit, color, icon, min, max }) => (
+          { key: 'estatura_cm',      label: 'Estatura',      unit: 'cm', color: 'var(--blue)',   icon: <IconRuler  size={18} />, decimales: 0 },
+          { key: 'peso_actual',      label: 'Peso actual',   unit: 'kg', color: 'var(--green)',  icon: <IconWeight size={18} />, decimales: 1 },
+          { key: 'peso_objetivo_kg', label: 'Peso objetivo', unit: 'kg', color: 'var(--orange)', icon: <IconTarget size={18} />, decimales: 1 },
+        ].map(({ key, label, unit, color, icon, decimales }) => (
           <Row key={key} icon={icon} tint={color} label={label}>
             <NumInput
-              value={objetivo[key]} color={color} unit={unit} min={min} max={max} label={label}
+              value={objetivo[key]} color={color} unit={unit} decimales={decimales} label={label}
               onChange={v => setObjetivo(o => ({ ...o, [key]: v }))}
             />
           </Row>
@@ -457,15 +468,15 @@ export default function ProfileScreen({ setUsuario, onLogout, lang, setLang }) {
       </h3>
       <div className='nf-card' style={{ overflow: 'hidden' }}>
         {[
-          { key: 'meta_calorias', label: 'Calorías', unit: 'kcal', color: 'var(--orange)', icon: <IconFlame   size={18} />, min: 1200, max: 4000 },
-          { key: 'meta_proteina', label: 'Proteína', unit: 'g',    color: 'var(--green)',  icon: <IconMeat    size={18} />, min: 50,   max: 300  },
-          { key: 'meta_carbos',   label: 'Carbos',   unit: 'g',    color: 'var(--blue)',   icon: <IconWheat   size={18} />, min: 50,   max: 500  },
-          { key: 'meta_grasas',   label: 'Grasas',   unit: 'g',    color: 'var(--purple)', icon: <IconDroplet size={18} />, min: 20,   max: 200  },
-        ].map(({ key, label, unit, color, icon, min, max }) => (
+          { key: 'meta_calorias', label: 'Calorías', unit: 'kcal', color: 'var(--orange)', icon: <IconFlame   size={18} /> },
+          { key: 'meta_proteina', label: 'Proteína', unit: 'g',    color: 'var(--green)',  icon: <IconMeat    size={18} /> },
+          { key: 'meta_carbos',   label: 'Carbos',   unit: 'g',    color: 'var(--blue)',   icon: <IconWheat   size={18} /> },
+          { key: 'meta_grasas',   label: 'Grasas',   unit: 'g',    color: 'var(--purple)', icon: <IconDroplet size={18} /> },
+        ].map(({ key, label, unit, color, icon }) => (
           <Row key={key} icon={icon} tint={color} label={label}>
             {editMetas ? (
               <NumInput
-                value={metas[key]} color={color} unit={unit} min={min} max={max} label={label}
+                value={metas[key]} color={color} unit={unit} label={label}
                 onChange={v => setMetas(m => ({ ...m, [key]: v }))}
               />
             ) : (
