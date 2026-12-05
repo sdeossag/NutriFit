@@ -2,7 +2,7 @@
 // lista y el perfil de cada amigo con solo lo que él decidió compartir.
 //
 // Nada de peso, calorías ni comidas: eso nunca sale del servidor.
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   IconBan, IconBarbell, IconCalendarCheck, IconCheck, IconChevronRight, IconCopy, IconDroplet, IconFlame, IconLock,
   IconMeat, IconNotebook, IconShare, IconTarget, IconTrophy, IconUserPlus, IconX,
@@ -15,42 +15,75 @@ import Sheet, { SheetHeader } from './Sheet'
 import CuerpoMuscular from './CuerpoMuscular'
 import UserAvatar from './UserAvatar'
 import { useCatalogo, textoSeries } from '../lib/catalogo'
+import { borrarInvitacion, leerInvitacion } from '../lib/invitacion'
+import { avisosVistos } from '../lib/avisosAmigos'
 import { haptic } from '../lib/motion'
 import { toast } from '../lib/toast'
 
-// El enlace de invitación (?amigo=CÓDIGO) se guarda aquí hasta que se ve Amigos
-export const CLAVE_INVITACION = 'nf-amigo-codigo'
-
 const OPCIONES = [
   { id: 'racha',   titulo: 'Racha y entrenos',     desc: 'Días seguidos y qué días entrenaste esta semana' },
-  { id: 'logros',  titulo: 'Logros',               desc: 'Las medallas que ganaste (menos las de peso)' },
-  { id: 'mapa',    titulo: 'Mapa muscular',        desc: 'Qué músculos trabajaste esta semana' },
-  { id: 'marcas',  titulo: 'Marcas en ejercicios', desc: 'Tu mejor serie en los ejercicios que tienen en común' },
-  { id: 'calidad', titulo: 'Calidad de la semana', desc: 'Solo el puntaje de lo que comes, sin comidas ni calorías' },
+  { id: 'logros',  titulo: 'Logros',               desc: 'Tus medallas, menos las de peso. Las de comida y agua, solo si compartes la calidad' },
+  { id: 'mapa',    titulo: 'Mapa muscular',        desc: 'Qué músculos trabajaste esta semana, sobre tu silueta' },
+  { id: 'marcas',  titulo: 'Marcas en ejercicios', desc: 'Tu mejor serie del último año en los ejercicios que tienen en común' },
+  { id: 'calidad', titulo: 'Calidad de la semana', desc: 'El puntaje de lo que comes y tus logros de comida y agua; nunca comidas ni calorías' },
 ]
 const DIAS = ['L', 'M', 'X', 'J', 'V', 'S', 'D']
+const MARCAS_VISIBLES = 8
+const CONFIRMAR_MS = 3000   // un toque arma la confirmación; si no se toca otra vez, se desarma
+
+// El enlace siempre apunta a la app publicada (no a una vista previa de Vercel)
+const URL_APP = import.meta.env.VITE_APP_URL || window.location.origin
 
 const conGuion = (c) => (c ? `${c.slice(0, 4)}-${c.slice(4)}` : '')
-const serie = (s) => `${String(s.peso).replace('.', ',')} kg${s.reps ? ` × ${s.reps}` : ''}`
+const kilos = (p) => `${String(p).replace('.', ',')} kg`
 const primerNombre = (n) => n.split(' ')[0]
 const error = (e, texto) => toast.error(e?.mensaje ?? texto)
 
+// Lo último que se vio: al volver a Amigos se muestra al instante mientras llega lo nuevo
+let guardado = null
+
+// Confirmación de dos toques que se desarma sola (en Safari un botón no pierde el foco al tocar fuera)
+function useConfirmar() {
+  const [armado, setArmado] = useState(null)
+  const reloj = useRef(null)
+  useEffect(() => () => clearTimeout(reloj.current), [])
+  const armar = (que) => {
+    clearTimeout(reloj.current)
+    setArmado(que)
+    reloj.current = setTimeout(() => setArmado(null), CONFIRMAR_MS)
+  }
+  const desarmar = () => { clearTimeout(reloj.current); setArmado(null) }
+  return [armado, armar, desarmar]
+}
+
 export default function Amigos({ activo }) {
-  const [datos, setDatos] = useState(null)
+  const [datos, setDatos] = useState(guardado)
   const [fallo, setFallo] = useState(false)
   // Si se llegó por un enlace de invitación, el código ya viene escrito
-  const [codigo, setCodigo] = useState(() => conGuion(sessionStorage.getItem(CLAVE_INVITACION) ?? ''))
-  const [invitado, setInvitado] = useState(() => Boolean(sessionStorage.getItem(CLAVE_INVITACION)))
+  const [invitacion, setInvitacion] = useState(leerInvitacion)
+  const [codigo, setCodigo] = useState(() => conGuion(leerInvitacion() ?? ''))
   const [enviando, setEnviando] = useState(false)
+  const [ocupados, setOcupados] = useState(() => new Set())
   const [perfil, setPerfil] = useState(null)        // id de la amistad abierta
   const [ajustes, setAjustes] = useState(false)
 
-  const cargar = () => getAmigos().then(d => { setDatos(d); setFallo(false) }).catch(() => setFallo(true))
+  const poner = (d) => {
+    guardado = d
+    setDatos(d)
+    avisosVistos({ solicitudes: d.recibidas.length, choques: d.amigos.filter(a => a.choque_recibido).length })
+  }
+  const cargar = () => getAmigos().then(d => { poner(d); setFallo(false) }).catch(() => setFallo(true))
 
-  useEffect(() => { sessionStorage.removeItem(CLAVE_INVITACION) }, [])
   useEffect(() => {
     if (activo) cargar()
-  }, [activo])
+  }, [activo])  // eslint-disable-line react-hooks/exhaustive-deps -- cargar solo usa setters estables
+
+  // Tu propio enlace no es una invitación
+  const propia = Boolean(invitacion && datos && invitacion === datos.codigo)
+  const invitado = Boolean(invitacion) && !propia
+
+  const descartar = () => { borrarInvitacion(); setInvitacion(null); setCodigo('') }
+  if (propia) descartar()
 
   const enviar = async (e) => {
     e?.preventDefault()
@@ -60,21 +93,37 @@ export default function Amigos({ activo }) {
       const r = await agregarAmigo(codigo)
       haptic(20)
       toast.success(r.estado === 'amigos' ? `Ahora eres amigo de ${r.nombre}` : `Solicitud enviada a ${r.nombre}`)
-      setCodigo('')
-      setInvitado(false)
+      descartar()
       document.activeElement?.blur?.()
       cargar()
-    } catch (err) { error(err, 'No se pudo enviar. Revisa tu conexión.') }
-    finally { setEnviando(false) }
+    } catch (err) {
+      // Un código que no sirve no se vuelve a ofrecer
+      if (invitado && [400, 404, 409].includes(err.status)) { borrarInvitacion(); setInvitacion(null) }
+      error(err, 'No se pudo enviar. Revisa tu conexión.')
+    } finally { setEnviando(false) }
   }
 
-  const responder = async (accion, id, texto) => {
+  // Cada acción sobre una persona, una sola vez aunque se toque dos veces
+  const responder = async (id, accion, texto) => {
+    if (ocupados.has(id)) return null
+    setOcupados(s => new Set(s).add(id))
     try {
-      await accion(id)
+      const r = await accion(id)
       haptic(10)
       if (texto) toast.success(texto)
-      cargar()
-    } catch (err) { error(err, 'No se pudo. Intenta de nuevo.') }
+      await cargar()
+      return r
+    } catch (err) { error(err, 'No se pudo. Intenta de nuevo.'); return null }
+    finally { setOcupados(s => { const n = new Set(s); n.delete(id); return n }) }
+  }
+
+  // Bloquear desde una solicitud: al instante, con "Deshacer"
+  const bloquearSolicitud = async (s) => {
+    const r = await responder(s.id, bloquearAmigo)
+    if (!r) return
+    toast(`Bloqueaste a ${s.nombre}`, {
+      action: { label: 'Deshacer', onClick: () => desbloquearAmigo(r.bloqueo).then(cargar).catch(() => toast.error('No se pudo deshacer')) },
+    })
   }
 
   if (!datos) {
@@ -88,43 +137,48 @@ export default function Amigos({ activo }) {
       )
     }
     return (
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} aria-busy='true'>
-        <div className='nf-skeleton' style={{ height: '150px', borderRadius: 'var(--r-lg)' }} />
+      <div aria-busy='true'>
+        <div className='nf-skeleton' style={{ height: '150px', borderRadius: 'var(--r-lg)', marginBottom: '12px' }} />
         <div className='nf-skeleton' style={{ height: '110px', borderRadius: 'var(--r-lg)' }} />
       </div>
     )
   }
 
   const formulario = (
-        <form onSubmit={enviar} className='nf-card' style={{ padding: '16px', boxShadow: invitado ? 'inset 0 0 0 1px var(--green)' : undefined }}>
-          <label htmlFor='codigo-amigo' className='nf-headline' style={{ display: 'block', marginBottom: '4px' }}>
-            {invitado ? 'Te invitaron a NutriFit' : 'Agregar un amigo'}
-          </label>
-          <p className='nf-footnote' style={{ marginBottom: '12px' }}>
-            {invitado ? 'Envía la solicitud y, cuando la acepte, verán su progreso.' : 'Escribe el código que te pasó.'}
-          </p>
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <input
-              id='codigo-amigo'
-              className='nf-input nf-num'
-              value={codigo}
-              onChange={e => setCodigo(e.target.value.toUpperCase())}
-              placeholder='ABCD-1234'
-              autoComplete='off' autoCapitalize='characters' spellCheck={false} maxLength={12}
-              style={{ flex: 1, letterSpacing: '0.08em', fontWeight: 600 }}
-            />
-            <button type='submit' className='nf-btn nf-btn--primary' disabled={!codigo.trim() || enviando} aria-busy={enviando}>
-              <IconUserPlus size={18} /> Enviar
-            </button>
-          </div>
-        </form>
+    <form onSubmit={enviar} className='nf-card' style={{ padding: '16px', marginBottom: '12px', boxShadow: invitado ? 'inset 0 0 0 1px var(--green)' : undefined }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start' }}>
+        <label htmlFor='codigo-amigo' className='nf-headline' style={{ flex: 1, display: 'block', marginBottom: '4px' }}>
+          {invitado ? 'Tienes una invitación' : 'Agregar un amigo'}
+        </label>
+        {invitado && (
+          <button type='button' className='nf-btn nf-btn--plain nf-btn--sm nf-toque-44' onClick={descartar} style={{ marginTop: '-6px', marginLeft: '8px' }}>Ahora no</button>
+        )}
+      </div>
+      <p className='nf-footnote' style={{ marginBottom: '12px' }}>
+        {invitado ? 'Envía la solicitud y, cuando la acepte, verán su progreso.' : 'Escribe el código de tu amigo.'}
+      </p>
+      <div style={{ display: 'flex' }}>
+        <input
+          id='codigo-amigo'
+          className='nf-input nf-num'
+          value={codigo}
+          onChange={e => setCodigo(e.target.value.toUpperCase())}
+          placeholder='ABCD-1234'
+          autoComplete='off' autoCapitalize='characters' spellCheck={false} maxLength={12}
+          style={{ flex: 1, minWidth: 0, letterSpacing: '0.08em', fontWeight: 600, marginRight: '8px' }}
+        />
+        <button type='submit' className={`nf-btn ${invitado ? 'nf-btn--primary' : 'nf-btn--tinted'}`}
+          disabled={!codigo.trim() || enviando} aria-busy={enviando}>
+          <IconUserPlus size={18} /> Enviar
+        </button>
+      </div>
+    </form>
   )
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
+    <div>
       {invitado && formulario}
-      <TuCodigo codigo={datos.codigo} onNuevo={(c) => setDatos(d => ({ ...d, codigo: c }))} />
-
+      <TuCodigo codigo={datos.codigo} onNuevo={(c) => poner({ ...guardado, codigo: c })} />
       {!invitado && formulario}
 
       {datos.recibidas.length > 0 && (
@@ -132,22 +186,23 @@ export default function Amigos({ activo }) {
           <h2 className='nf-section-label'>Solicitudes</h2>
           <div className='nf-card' style={{ overflow: 'hidden' }}>
             {datos.recibidas.map(s => (
-              <div key={s.id} className='nf-row' style={{ '--row-inset': '64px' }}>
+              <div key={s.id} className='nf-row' style={{ '--row-inset': '64px', paddingRight: '10px' }}>
                 <UserAvatar src={s.avatar} nombre={s.nombre} size={38} />
                 <span style={{ flex: 1, minWidth: 0 }}>
-                  <span style={{ display: 'block', fontSize: '16px', fontWeight: 600 }}>{s.nombre}</span>
-                  <span className='nf-caption'>Quiere ser tu amigo</span>
+                  <span style={{ display: 'block', fontSize: '16px', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.nombre}</span>
+                  <span className='nf-footnote'>Quiere ser tu amigo</span>
                 </span>
-                <button className='nf-icon-btn nf-icon-btn--sm' aria-label={`Bloquear a ${s.nombre}`}
-                  onClick={() => responder(bloquearAmigo, s.id, `Bloqueaste a ${s.nombre}`)}>
-                  <IconBan size={17} color='var(--label-3)' />
+                <button className='nf-icon-btn' aria-label={`Bloquear a ${s.nombre}`} disabled={ocupados.has(s.id)}
+                  onClick={() => bloquearSolicitud(s)}>
+                  <IconBan size={19} color='var(--label-3)' />
                 </button>
-                <button className='nf-icon-btn nf-icon-btn--sm' aria-label={`Rechazar a ${s.nombre}`}
-                  onClick={() => responder(quitarAmigo, s.id)}>
-                  <IconX size={17} />
+                <button className='nf-icon-btn' aria-label={`Rechazar a ${s.nombre}`} disabled={ocupados.has(s.id)}
+                  onClick={() => responder(s.id, quitarAmigo)}>
+                  <IconX size={19} />
                 </button>
-                <button className='nf-btn nf-btn--tinted nf-btn--sm' onClick={() => responder(aceptarAmigo, s.id, `Ahora eres amigo de ${s.nombre}`)}>
-                  <IconCheck size={16} /> Aceptar
+                <button className='nf-btn nf-btn--tinted' style={{ padding: '0 14px', marginLeft: '4px' }} aria-label={`Aceptar a ${s.nombre}`}
+                  disabled={ocupados.has(s.id)} onClick={() => responder(s.id, aceptarAmigo, `Ahora eres amigo de ${s.nombre}`)}>
+                  <IconCheck size={17} /> Aceptar
                 </button>
               </div>
             ))}
@@ -165,8 +220,8 @@ export default function Amigos({ activo }) {
                 <UserAvatar src={a.avatar} nombre={a.nombre} size={38} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: '16px', fontWeight: 600 }}>{a.nombre}</span>
-                  <span className='nf-caption nf-num'>
-                    {a.choque_recibido ? '👊 Te mandó un choque de puños hoy'
+                  <span className='nf-footnote nf-num' style={{ color: a.choque_recibido ? 'var(--green)' : undefined }}>
+                    {a.choque_recibido ? '👊 Te mandó un choque hoy'
                       : a.entrenos_semana == null ? 'Ver perfil'
                         : a.entrenos_semana ? `${a.entrenos_semana} ${a.entrenos_semana === 1 ? 'entreno' : 'entrenos'} esta semana`
                           : 'Sin entrenos esta semana'}
@@ -186,27 +241,33 @@ export default function Amigos({ activo }) {
 
       {datos.enviadas.length > 0 && (
         <section>
-          <h2 className='nf-section-label'>Enviadas</h2>
+          <h2 className='nf-section-label'>Solicitudes enviadas</h2>
           <div className='nf-card' style={{ overflow: 'hidden' }}>
             {datos.enviadas.map(s => (
               <div key={s.id} className='nf-row' style={{ '--row-inset': '64px' }}>
                 <UserAvatar src={s.avatar} nombre={s.nombre} size={38} />
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: '16px', fontWeight: 600 }}>{s.nombre}</span>
-                  <span className='nf-caption'>Esperando respuesta</span>
+                  <span className='nf-footnote'>Esperando respuesta</span>
                 </span>
-                <button className='nf-btn nf-btn--plain nf-btn--sm' onClick={() => responder(quitarAmigo, s.id)}>Cancelar</button>
+                <button className='nf-btn nf-btn--plain' aria-label={`Cancelar la solicitud a ${s.nombre}`} disabled={ocupados.has(s.id)}
+                  onClick={() => responder(s.id, quitarAmigo)}>Cancelar</button>
               </div>
             ))}
           </div>
         </section>
       )}
 
-      <div className='nf-card' style={{ overflow: 'hidden' }}>
+      <div className='nf-card' style={{ overflow: 'hidden', marginTop: '28px' }}>
         <button type='button' className='nf-row nf-press-soft' style={{ '--row-inset': '60px' }} onClick={() => setAjustes(true)}>
           <span className='nf-row-icon' style={{ '--tint': 'var(--blue)' }} aria-hidden='true'><IconLock size={18} /></span>
-          <span style={{ flex: 1, fontSize: '16px' }}>Qué ven tus amigos</span>
-          <span className='nf-caption nf-num'>{Object.values(datos.compartir).filter(Boolean).length} de {OPCIONES.length}</span>
+          <span style={{ flex: 1, minWidth: 0 }}>
+            <span style={{ display: 'block', fontSize: '16px' }}>Privacidad y bloqueados</span>
+            <span className='nf-footnote nf-num'>
+              Compartes {Object.values(datos.compartir).filter(Boolean).length} de {OPCIONES.length}
+              {datos.bloqueados.length > 0 && ` · ${datos.bloqueados.length} ${datos.bloqueados.length === 1 ? 'bloqueado' : 'bloqueados'}`}
+            </span>
+          </span>
           <IconChevronRight size={18} color='var(--label-4)' aria-hidden='true' />
         </button>
       </div>
@@ -215,8 +276,8 @@ export default function Amigos({ activo }) {
       <AjustesCompartir
         open={ajustes} onClose={() => setAjustes(false)}
         compartir={datos.compartir} bloqueados={datos.bloqueados}
-        onCompartir={(c) => setDatos(d => ({ ...d, compartir: c }))}
-        onDesbloquear={(b) => responder(desbloquearAmigo, b.id, `Desbloqueaste a ${b.nombre}`)}
+        onCompartir={(c) => poner({ ...guardado, compartir: c })}
+        onDesbloquear={(b) => responder(b.id, desbloquearAmigo, `Desbloqueaste a ${b.nombre}`)}
       />
     </div>
   )
@@ -224,8 +285,8 @@ export default function Amigos({ activo }) {
 
 // ── Tu código ──────────────────────────────────────────────────────────────
 function TuCodigo({ codigo, onNuevo }) {
-  const [confirmar, setConfirmar] = useState(false)
-  const enlace = `${window.location.origin}/?amigo=${codigo}`
+  const [confirmar, armar, desarmar] = useConfirmar()
+  const enlace = `${URL_APP}/?amigo=${codigo}`
 
   const copiar = async () => {
     try {
@@ -237,81 +298,106 @@ function TuCodigo({ codigo, onNuevo }) {
   const compartir = async () => {
     if (!navigator.share) return copiar()
     try {
-      await navigator.share({ title: 'NutriFit', text: `Agrégame en NutriFit con mi código ${conGuion(codigo)}`, url: enlace })
+      await navigator.share({
+        title: 'NutriFit',
+        text: `Agrégame en NutriFit: abre el enlace o, si ya tienes la app, escribe mi código ${conGuion(codigo)} en Progreso → Amigos.`,
+        url: enlace,
+      })
     } catch { /* la persona cerró la hoja de compartir */ }
   }
   const cambiar = async () => {
-    if (!confirmar) { setConfirmar(true); return }
+    if (!confirmar) { armar('cambiar'); return }
+    desarmar()
     try {
       const r = await nuevoCodigoAmigo()
       onNuevo(r.codigo)
       haptic(10)
       toast.success('Código nuevo. El anterior ya no sirve.')
     } catch (err) { error(err, 'No se pudo cambiar el código') }
-    finally { setConfirmar(false) }
   }
 
   return (
-    <div className='nf-card' style={{ padding: '18px 16px 14px', textAlign: 'center' }}>
+    <div className='nf-card' style={{ padding: '18px 16px 8px', textAlign: 'center', marginBottom: '12px' }}>
       <p className='nf-caption' style={{ fontWeight: 600 }}>Tu código</p>
-      <p className='nf-num' aria-label={`Tu código: ${codigo.split('').join(' ')}`}
-        style={{ fontSize: '32px', fontWeight: 700, letterSpacing: '0.12em', margin: '4px 0 14px', userSelect: 'all' }}>
-        {conGuion(codigo)}
+      <p className='nf-num' style={{ fontSize: '32px', fontWeight: 700, letterSpacing: '0.12em', margin: '4px 0 14px', userSelect: 'all' }}>
+        <span aria-hidden='true'>{conGuion(codigo)}</span>
+        <span className='nf-solo-lector'>{codigo.split('').join(' ')}</span>
       </p>
-      <div style={{ display: 'flex', gap: '8px' }}>
-        <button className='nf-btn nf-btn--primary' style={{ flex: 1 }} onClick={compartir}><IconShare size={18} /> Invitar</button>
+      <div style={{ display: 'flex' }}>
+        <button className='nf-btn nf-btn--primary' style={{ flex: 1, marginRight: '8px' }} onClick={compartir}><IconShare size={18} /> Invitar</button>
         <button className='nf-btn nf-btn--tinted' style={{ flex: 1 }} onClick={copiar}><IconCopy size={18} /> Copiar enlace</button>
       </div>
-      <button className='nf-btn nf-btn--plain nf-btn--sm' style={{ marginTop: '6px', color: confirmar ? 'var(--red)' : undefined }}
-        onClick={cambiar} onBlur={() => setConfirmar(false)} aria-live='polite'>
-        {confirmar ? 'El código actual dejará de servir. ¿Cambiarlo?' : 'Cambiar código'}
+      <p className='nf-caption' style={{ margin: '10px 8px 0', lineHeight: 1.4 }}>
+        Quien tenga tu código ve tu nombre y foto al enviarte la solicitud.
+      </p>
+      <button className='nf-btn nf-btn--plain' onClick={cambiar} aria-live='polite'
+        style={{ whiteSpace: 'normal', color: confirmar ? 'var(--red)' : undefined, lineHeight: 1.3 }}>
+        {confirmar ? 'El código actual dejará de servir. Toca otra vez para cambiarlo' : 'Cambiar código'}
       </button>
     </div>
   )
 }
 
-// ── Qué ven tus amigos ─────────────────────────────────────────────────────
+// ── Privacidad y bloqueados ────────────────────────────────────────────────
 function AjustesCompartir({ open, onClose, compartir, bloqueados, onCompartir, onDesbloquear }) {
-  const alternar = async (id) => {
-    const anterior = compartir
-    const nuevo = { ...compartir, [id]: !compartir[id] }
-    onCompartir(nuevo)   // al instante; si falla, vuelve atrás
+  // Los cambios van en fila y solo la respuesta del último se aplica: tocar
+  // varios interruptores rápido nunca deja la pantalla distinta del servidor
+  const cola = useRef(Promise.resolve())
+  const ultimo = useRef(0)
+  const actual = useRef(compartir)
+  useEffect(() => { actual.current = compartir }, [compartir])
+
+  const alternar = (id) => {
+    const nuevo = { ...actual.current, [id]: !actual.current[id] }
+    actual.current = nuevo
+    onCompartir(nuevo)   // al instante
     haptic(4)
-    try { onCompartir((await guardarCompartir({ [id]: nuevo[id] })).compartir) }
-    catch { onCompartir(anterior); toast.error('No se pudo guardar') }
+    const turno = ++ultimo.current
+    cola.current = cola.current.then(async () => {
+      try {
+        const r = await guardarCompartir({ [id]: nuevo[id] })
+        if (turno === ultimo.current) onCompartir(r.compartir)
+      } catch {
+        toast.error('No se pudo guardar. Revisa tu conexión.')
+        if (turno === ultimo.current) {
+          const revertido = { ...actual.current, [id]: !nuevo[id] }
+          actual.current = revertido
+          onCompartir(revertido)
+        }
+      }
+    })
   }
   return (
-    <Sheet open={open} onClose={onClose} label='Qué ven tus amigos'
-      header={<SheetHeader title='Qué ven tus amigos' right={<button className='nf-btn nf-btn--plain' onClick={onClose}>Listo</button>} />}>
+    <Sheet open={open} onClose={onClose} label='Privacidad y bloqueados'
+      header={<SheetHeader title='Privacidad' right={<button className='nf-btn nf-btn--plain' onClick={onClose}>Listo</button>} />}>
       <div style={{ padding: '0 16px calc(var(--safe-bottom) + 28px)' }}>
+        <h3 className='nf-section-label' style={{ marginTop: 0 }}>Qué ven tus amigos</h3>
         <div className='nf-card' style={{ overflow: 'hidden' }}>
           {OPCIONES.map(o => (
             <div key={o.id} className='nf-row'>
-              <span style={{ flex: 1, minWidth: 0 }}>
+              <span style={{ flex: 1, minWidth: 0, marginRight: '12px' }}>
                 <span style={{ display: 'block', fontSize: '15px' }}>{o.titulo}</span>
-                <span className='nf-caption' style={{ display: 'block' }}>{o.desc}</span>
+                <span id={`compartir-${o.id}`} className='nf-footnote' style={{ display: 'block' }}>{o.desc}</span>
               </span>
-              <button role='switch' aria-checked={compartir[o.id]} aria-label={o.titulo} className='nf-switch'
-                onClick={() => alternar(o.id)} style={{ flexShrink: 0 }} />
+              <button role='switch' aria-checked={compartir[o.id]} aria-label={o.titulo} aria-describedby={`compartir-${o.id}`}
+                className='nf-switch' onClick={() => alternar(o.id)} style={{ flexShrink: 0 }} />
             </div>
           ))}
         </div>
-        <p className='nf-caption' style={{ margin: '10px 4px 0', lineHeight: 1.45 }}>
+        <p className='nf-footnote' style={{ margin: '10px 4px 0', lineHeight: 1.45 }}>
           Tu peso, tus calorías y tus comidas nunca se comparten. Los cambios se aplican a todos tus amigos.
         </p>
-        {bloqueados.length > 0 && (
-          <section style={{ marginTop: '22px' }}>
-            <h3 className='nf-section-label'>Bloqueados</h3>
-            <div className='nf-card' style={{ overflow: 'hidden' }}>
-              {bloqueados.map(b => (
-                <div key={b.id} className='nf-row'>
-                  <span style={{ flex: 1, fontSize: '15px' }}>{b.nombre}</span>
-                  <button className='nf-btn nf-btn--plain nf-btn--sm' onClick={() => onDesbloquear(b)}>Desbloquear</button>
-                </div>
-              ))}
+        <h3 className='nf-section-label'>Bloqueados</h3>
+        <div className='nf-card' style={{ overflow: 'hidden' }}>
+          {bloqueados.length ? bloqueados.map(b => (
+            <div key={b.id} className='nf-row'>
+              <span style={{ flex: 1, fontSize: '15px' }}>{b.nombre}</span>
+              <button className='nf-btn nf-btn--plain' aria-label={`Desbloquear a ${b.nombre}`} onClick={() => onDesbloquear(b)}>Desbloquear</button>
             </div>
-          </section>
-        )}
+          )) : (
+            <p className='nf-footnote' style={{ padding: '14px 16px' }}>Nadie. Quien bloquees no podrá volver a enviarte solicitudes.</p>
+          )}
+        </div>
       </div>
     </Sheet>
   )
@@ -334,7 +420,8 @@ function PerfilAmigo({ id, onClose, onCambio }) {
 function ContenidoPerfil({ id, onNombre, onClose, onCambio }) {
   const [p, setP] = useState(null)
   const [fallo, setFallo] = useState(false)
-  const [confirmar, setConfirmar] = useState(null)   // 'eliminar' | 'bloquear'
+  const [ocupado, setOcupado] = useState(false)
+  const [confirmar, armar, desarmar] = useConfirmar()   // 'eliminar' | 'bloquear'
   const catalogo = useCatalogo()
 
   useEffect(() => {
@@ -350,68 +437,84 @@ function ContenidoPerfil({ id, onNombre, onClose, onCambio }) {
   }, [id, onNombre])
 
   const chocar = async () => {
+    if (p.choque_enviado) return
     setP(d => ({ ...d, choque_enviado: true }))
     haptic([12, 40, 18])
-    try { await chocarPunos(id); toast.success(`Le mandaste un choque de puños a ${primerNombre(p.nombre)}`) }
-    catch (err) { if (err.status !== 409) { setP(d => ({ ...d, choque_enviado: false })); error(err, 'No se pudo enviar') } }
+    try {
+      await chocarPunos(id)
+      toast.success(`Le mandaste un choque de puños a ${primerNombre(p.nombre)}`)
+      onCambio()
+    } catch (err) { if (err.status !== 409) { setP(d => ({ ...d, choque_enviado: false })); error(err, 'No se pudo enviar') } }
   }
 
   const terminar = async (tipo) => {
-    if (confirmar !== tipo) { setConfirmar(tipo); return }
+    if (confirmar !== tipo) { armar(tipo); return }
+    desarmar()
+    if (ocupado) return
+    setOcupado(true)
     try {
       await (tipo === 'bloquear' ? bloquearAmigo(id) : quitarAmigo(id))
       toast.success(tipo === 'bloquear' ? `Bloqueaste a ${p.nombre}` : `${p.nombre} ya no está en tus amigos`)
       onClose()
       onCambio()
     } catch (err) { error(err, 'No se pudo. Intenta de nuevo.') }
+    finally { setOcupado(false) }
   }
 
-  const nada = p && !Object.values(p.comparte).some(Boolean)
+  if (!p) {
+    return (
+      <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
+        {fallo
+          ? <p className='nf-footnote' role='alert' style={{ textAlign: 'center', padding: '40px 0' }}>No pudimos cargar su perfil. Revisa tu conexión.</p>
+          : <div className='nf-skeleton' style={{ height: '320px', borderRadius: 'var(--r-lg)' }} aria-busy='true' />}
+      </div>
+    )
+  }
+
+  const nada = !Object.values(p.comparte).some(Boolean)
+  const nombre = primerNombre(p.nombre)
 
   return (
-      <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
-        {!p ? (
-          fallo
-            ? <p className='nf-footnote' role='alert' style={{ textAlign: 'center', padding: '40px 0' }}>No pudimos cargar su perfil. Revisa tu conexión.</p>
-            : <div className='nf-skeleton' style={{ height: '320px', borderRadius: 'var(--r-lg)' }} aria-busy='true' />
+    <div className='nf-fade' style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
+      <div style={{ textAlign: 'center' }}>
+        <UserAvatar src={p.avatar} nombre={p.nombre} size={84} style={{ margin: '0 auto 10px' }} />
+        <p style={{ fontSize: '22px', fontWeight: 700, letterSpacing: '-0.02em' }}>{p.nombre}</p>
+        <p className='nf-footnote' style={{ marginTop: '2px' }}>
+          Amigos desde {new Date(p.amigos_desde + 'T12:00:00').toLocaleDateString('es-CO', { month: 'long', year: 'numeric' })}
+        </p>
+        {p.choque_recibido && (
+          <p className='nf-footnote' style={{ marginTop: '10px', color: 'var(--green)', fontWeight: 600 }}>👊 {nombre} te mandó un choque de puños hoy</p>
+        )}
+        {p.choque_enviado ? (
+          <p className='nf-btn' role='status' style={{ display: 'inline-flex', marginTop: '12px', minWidth: '210px', background: 'rgba(48, 209, 88, 0.14)', color: 'var(--green)', cursor: 'default' }}>
+            <IconCheck size={18} /> Choque enviado hoy
+          </p>
         ) : (
-          <div className='nf-fade' style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-            <div style={{ textAlign: 'center' }}>
-              <UserAvatar src={p.avatar} nombre={p.nombre} size={76} style={{ margin: '0 auto 10px' }} />
-              <p className='nf-caption'>
-                Amigos desde {new Date(p.amigos_desde + 'T12:00:00').toLocaleDateString('es-CO', { month: 'long', year: 'numeric' })}
-              </p>
-              <button className={`nf-btn ${p.choque_enviado ? 'nf-btn--gray' : 'nf-btn--primary'}`} disabled={p.choque_enviado}
-                onClick={chocar} style={{ marginTop: '14px', minWidth: '210px' }}>
-                <span aria-hidden='true' style={{ fontSize: '18px' }}>👊</span>
-                {p.choque_enviado ? 'Choque enviado hoy' : 'Chocar puños'}
-              </button>
-            </div>
-
-            {p.racha && <Racha racha={p.racha} />}
-            {p.mapa && <Mapa mapa={p.mapa} catalogo={catalogo} />}
-            {p.marcas && <Marcas marcas={p.marcas} nombre={primerNombre(p.nombre)} />}
-            {p.logros && <LogrosAmigo logros={p.logros} />}
-            {p.calidad && <Calidad calidad={p.calidad} />}
-            {nada && (
-              <p className='nf-footnote' style={{ textAlign: 'center' }}>
-                {primerNombre(p.nombre)} no comparte nada por ahora.
-              </p>
-            )}
-
-            <div className='nf-card' style={{ overflow: 'hidden', marginTop: '6px' }}>
-              <button className='nf-row nf-press-soft' style={{ color: 'var(--red)', justifyContent: 'center' }}
-                onClick={() => terminar('eliminar')} onBlur={() => setConfirmar(null)} aria-live='polite'>
-                {confirmar === 'eliminar' ? `¿Seguro? Toca otra vez para eliminar a ${primerNombre(p.nombre)}` : 'Eliminar amigo'}
-              </button>
-              <button className='nf-row nf-press-soft' style={{ color: 'var(--red)', justifyContent: 'center' }}
-                onClick={() => terminar('bloquear')} onBlur={() => setConfirmar(null)} aria-live='polite'>
-                {confirmar === 'bloquear' ? 'Toca otra vez: no podrá volver a agregarte' : 'Bloquear'}
-              </button>
-            </div>
-          </div>
+          <button className='nf-btn nf-btn--primary' onClick={chocar} style={{ marginTop: '12px', minWidth: '210px' }}>
+            <span aria-hidden='true' style={{ fontSize: '18px' }}>👊</span>
+            {p.choque_recibido ? 'Devolver el choque' : 'Chocar puños'}
+          </button>
         )}
       </div>
+
+      {p.racha && <Racha racha={p.racha} />}
+      {p.mapa && <Mapa mapa={p.mapa} catalogo={catalogo} />}
+      {p.marcas && <Marcas marcas={p.marcas} nombre={nombre} />}
+      {p.logros && <LogrosAmigo logros={p.logros} />}
+      {p.calidad && <Calidad calidad={p.calidad} />}
+      {nada && <p className='nf-footnote' style={{ textAlign: 'center', marginTop: '24px' }}>{nombre} no comparte nada por ahora.</p>}
+
+      <div className='nf-card' style={{ overflow: 'hidden', marginTop: '28px' }}>
+        <button className='nf-row nf-press-soft' style={{ color: 'var(--red)', justifyContent: 'center', textAlign: 'center' }}
+          onClick={() => terminar('eliminar')} disabled={ocupado} aria-live='polite'>
+          {confirmar === 'eliminar' ? `Toca otra vez para eliminar a ${nombre}` : 'Eliminar amigo'}
+        </button>
+        <button className='nf-row nf-press-soft' style={{ color: 'var(--red)', justifyContent: 'center', textAlign: 'center' }}
+          onClick={() => terminar('bloquear')} disabled={ocupado} aria-live='polite'>
+          {confirmar === 'bloquear' ? 'Toca otra vez: no podrá volver a agregarte' : 'Bloquear'}
+        </button>
+      </div>
+    </div>
   )
 }
 
@@ -428,22 +531,22 @@ function Racha({ racha }) {
   const hoy = (new Date().getDay() + 6) % 7
   return (
     <Seccion titulo='Constancia'>
-      <div className='nf-card' style={{ padding: '14px 16px', display: 'flex', alignItems: 'center', gap: '14px' }}>
-        <IconFlame size={30} color={racha.racha_gym ? 'var(--orange)' : 'var(--label-4)'} aria-hidden='true' />
+      <div className='nf-card' style={{ padding: '14px 16px', display: 'flex', alignItems: 'center' }}>
+        <IconFlame size={30} color={racha.racha_gym ? 'var(--orange)' : 'var(--label-4)'} aria-hidden='true' style={{ marginRight: '14px', flexShrink: 0 }} />
         <div style={{ flex: 1 }}>
           <p className='nf-num' style={{ fontSize: '22px', fontWeight: 700, letterSpacing: '-0.02em', lineHeight: 1.1 }}>
-            {racha.racha_gym} <span className='nf-caption' style={{ fontWeight: 600 }}>{racha.racha_gym === 1 ? 'día de racha' : 'días de racha'}</span>
+            {racha.racha_gym} <span className='nf-footnote' style={{ fontWeight: 600 }}>{racha.racha_gym === 1 ? 'día de racha' : 'días de racha'}</span>
           </p>
-          <div style={{ display: 'flex', gap: '6px', marginTop: '8px' }} role='img'
+          <div style={{ display: 'flex', justifyContent: 'space-between', maxWidth: '240px', marginTop: '8px' }} role='img'
             aria-label={`Entrenó ${racha.semana.filter(Boolean).length} días esta semana`}>
             {DIAS.map((d, i) => (
-              <span key={d} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: '3px' }}>
+              <span key={d} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
                 <span style={{
-                  width: '22px', height: '22px', borderRadius: '50%',
+                  width: '24px', height: '24px', borderRadius: '50%', marginBottom: '3px',
                   background: racha.semana[i] ? 'var(--green)' : 'rgba(235,235,245,0.08)',
                   boxShadow: i === hoy && !racha.semana[i] ? 'inset 0 0 0 1px var(--label-3)' : undefined,
                 }} />
-                <span className='nf-caption' style={{ fontSize: '10px', color: i === hoy ? 'var(--label)' : 'var(--label-3)' }}>{d}</span>
+                <span style={{ fontSize: '11px', fontWeight: 600, color: i === hoy ? 'var(--label)' : 'var(--label-2)' }}>{d}</span>
               </span>
             ))}
           </div>
@@ -459,45 +562,71 @@ function Mapa({ mapa, catalogo }) {
     <Seccion titulo='Mapa muscular de la semana'>
       <div className='nf-card' style={{ padding: '16px' }}>
         <CuerpoMuscular valores={mapa.musculos} alto={190} gap={14} sexo={mapa.sexo} />
-        <p className='nf-footnote nf-num' style={{ textAlign: 'center', marginTop: '12px', color: top.length ? 'var(--label)' : undefined }}>
-          {top.length
-            ? top.map(([c, n]) => `${catalogo?.nombreMusculo[c] ?? c} ${textoSeries(n)}`).join(' · ')
-            : 'Aún no entrena esta semana.'}
-        </p>
-        {mapa.cardio > 0 && <p className='nf-caption' style={{ textAlign: 'center', marginTop: '2px' }}>Cardio: {mapa.cardio} {mapa.cardio === 1 ? 'vez' : 'veces'}</p>}
+        {top.length ? (
+          <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, textAlign: 'center' }}>
+            {top.map(([c, n]) => (
+              <li key={c} className='nf-footnote nf-num' style={{ color: 'var(--label)' }}>
+                {catalogo?.nombreMusculo[c] ?? c} · {textoSeries(n)} {n === 1 ? 'serie' : 'series'}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className='nf-footnote' style={{ textAlign: 'center', marginTop: '12px' }}>Aún no entrena esta semana.</p>
+        )}
+        {mapa.cardio > 0 && <p className='nf-footnote' style={{ textAlign: 'center', marginTop: '2px' }}>Cardio: {mapa.cardio} {mapa.cardio === 1 ? 'vez' : 'veces'}</p>}
       </div>
     </Seccion>
   )
 }
 
+// Quién va adelante, solo si es el mismo ejercicio y no hay empate
+function ganador(m) {
+  if (!m.misma) return null
+  const a = [Number(m.yo.peso), m.yo.reps], b = [Number(m.amigo.peso), m.amigo.reps]
+  if (a[0] === b[0] && a[1] === b[1]) return null
+  return a[0] > b[0] || (a[0] === b[0] && a[1] > b[1]) ? 'yo' : 'amigo'
+}
+
+function Serie({ s, gana }) {
+  return (
+    <span className='nf-num' style={{ width: '88px', textAlign: 'right', flexShrink: 0 }}>
+      <span style={{ display: 'block', fontSize: '15px', fontWeight: 700, color: gana ? 'var(--green)' : 'var(--label)' }}>{kilos(s.peso)}</span>
+      {s.reps > 0 && <span className='nf-caption' style={{ display: 'block' }}>× {s.reps} reps</span>}
+    </span>
+  )
+}
+
 function Marcas({ marcas, nombre }) {
+  const [todas, setTodas] = useState(false)
+  const visibles = todas ? marcas : marcas.slice(0, MARCAS_VISIBLES)
   return (
     <Seccion titulo='Marcas en común'>
       {marcas.length ? (
         <div className='nf-card' style={{ overflow: 'hidden' }}>
           <div className='nf-row' style={{ minHeight: '34px', padding: '8px 16px 4px' }}>
             <span style={{ flex: 1 }} />
-            <span className='nf-caption' style={{ width: '86px', textAlign: 'right', fontWeight: 600 }}>Tú</span>
-            <span className='nf-caption' style={{ width: '86px', textAlign: 'right', fontWeight: 600 }}>{nombre}</span>
+            <span className='nf-footnote' style={{ width: '88px', textAlign: 'right', fontWeight: 600 }}>Tú</span>
+            <span className='nf-footnote' style={{ width: '88px', textAlign: 'right', fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{nombre}</span>
           </div>
-          {marcas.map(m => {
-            const gano = m.yo.peso === m.amigo.peso ? (m.yo.reps >= m.amigo.reps ? 'yo' : 'amigo') : m.yo.peso > m.amigo.peso ? 'yo' : 'amigo'
-            const variante = m.yo.variante && m.yo.variante !== m.amigo.variante
+          {visibles.map(m => {
+            const gana = ganador(m)
             return (
               <div key={m.catalogo} className='nf-row' style={{ alignItems: 'flex-start' }}>
                 <span style={{ flex: 1, minWidth: 0 }}>
                   <span style={{ display: 'block', fontSize: '15px', fontWeight: 500 }}>{m.nombre}</span>
-                  {variante && <span className='nf-caption' style={{ display: 'block' }}>Tú: {m.yo.variante} · {nombre}: {m.amigo.variante}</span>}
+                  {!m.misma && <span className='nf-caption' style={{ display: 'block' }}>Tú: {m.yo.variante} · {nombre}: {m.amigo.variante}</span>}
                 </span>
-                {['yo', 'amigo'].map(q => (
-                  <span key={q} className='nf-num' style={{
-                    width: '86px', textAlign: 'right', fontSize: '14px', fontWeight: 600, flexShrink: 0,
-                    color: gano === q ? 'var(--green)' : 'var(--label-2)',
-                  }}>{serie(m[q])}</span>
-                ))}
+                <Serie s={m.yo} gana={gana === 'yo'} />
+                <Serie s={m.amigo} gana={gana === 'amigo'} />
               </div>
             )
           })}
+          {marcas.length > MARCAS_VISIBLES && (
+            <button className='nf-row nf-press-soft' style={{ justifyContent: 'center', color: 'var(--green)', fontWeight: 600, fontSize: '15px' }}
+              onClick={() => setTodas(v => !v)} aria-expanded={todas}>
+              {todas ? 'Ver menos' : `Ver todas (${marcas.length})`}
+            </button>
+          )}
         </div>
       ) : (
         <div className='nf-card' style={{ padding: '16px' }}>
@@ -523,18 +652,18 @@ function LogrosAmigo({ logros }) {
           {logros.map(l => {
             const Icono = ICONO_LOGRO[l.icono] ?? IconTrophy
             return (
-            <div key={l.clave} className='nf-row' style={{ '--row-inset': '60px' }}>
-              <span aria-hidden='true' style={{
-                width: '32px', height: '32px', borderRadius: '50%', flexShrink: 0,
-                display: 'flex', alignItems: 'center', justifyContent: 'center',
-                background: `${l.color}22`, boxShadow: `inset 0 0 0 2px ${COLOR_NIVEL[l.nivel - 1]}`,
-              }}><Icono size={17} color={l.color} strokeWidth={1.9} /></span>
-              <span style={{ flex: 1, minWidth: 0 }}>
-                <span style={{ display: 'block', fontSize: '15px', fontWeight: 600 }}>{l.titulo}</span>
-                <span className='nf-caption'>{l.descripcion}</span>
-              </span>
-              <span className='nf-badge' style={{ '--tint': COLOR_NIVEL[l.nivel - 1] }}>{l.nivel_nombre}</span>
-            </div>
+              <div key={l.clave} className='nf-row' style={{ '--row-inset': '60px' }}>
+                <span aria-hidden='true' style={{
+                  width: '32px', height: '32px', borderRadius: '50%', flexShrink: 0,
+                  display: 'flex', alignItems: 'center', justifyContent: 'center',
+                  background: `${l.color}22`, boxShadow: `inset 0 0 0 2px ${COLOR_NIVEL[l.nivel - 1]}`,
+                }}><Icono size={17} color={l.color} strokeWidth={1.9} /></span>
+                <span style={{ flex: 1, minWidth: 0 }}>
+                  <span style={{ display: 'block', fontSize: '15px', fontWeight: 600 }}>{l.titulo}</span>
+                  <span className='nf-footnote'>{l.descripcion}</span>
+                </span>
+                <span className='nf-badge' style={{ '--tint': COLOR_NIVEL[l.nivel - 1] }}>{l.nivel_nombre}</span>
+              </div>
             )
           })}
         </div>
@@ -548,12 +677,12 @@ function LogrosAmigo({ logros }) {
 function Calidad({ calidad }) {
   return (
     <Seccion titulo='Calidad de la semana'>
-      <div className='nf-card' style={{ padding: '14px 16px', display: 'flex', alignItems: 'baseline', gap: '8px' }}>
+      <div className='nf-card' style={{ padding: '14px 16px', display: 'flex', alignItems: 'baseline' }}>
         {calidad.promedio == null ? (
           <p className='nf-footnote'>Sin datos esta semana.</p>
         ) : (
           <>
-            <span className='nf-num' style={{ fontSize: '26px', fontWeight: 700, letterSpacing: '-0.02em' }}>{calidad.promedio}</span>
+            <span className='nf-num' style={{ fontSize: '26px', fontWeight: 700, letterSpacing: '-0.02em', marginRight: '8px' }}>{calidad.promedio}</span>
             <span className='nf-footnote'>{calidad.nivel_texto} · {calidad.dias_con_dato} {calidad.dias_con_dato === 1 ? 'día' : 'días'} con datos</span>
           </>
         )}

@@ -1,4 +1,5 @@
 from django.db import models
+from django.db.models.functions import Greatest, Least
 from django.contrib.auth.models import AbstractUser
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.utils import timezone
@@ -37,6 +38,8 @@ class Usuario(AbstractUser):
     # Foto subida por la persona, reducida a 256 px, como data URL (~20 KB).
     # Vive en la base de datos porque el disco del servidor se reemplaza en cada despliegue.
     avatar_data = models.TextField(blank=True)
+    # La misma foto a 96 px (~4 KB) para listas como Amigos
+    avatar_mini = models.TextField(blank=True)
     bio        = models.CharField(max_length=160, blank=True)
     idioma     = models.CharField(max_length=5, default='es')
 
@@ -117,6 +120,15 @@ class Usuario(AbstractUser):
         if self.avatar_url:
             # Google entrega la foto a 96 px; se pide a 256 para que se vea nítida
             return re.sub(r'=s\d+-c$', '=s256-c', self.avatar_url)
+        return None
+
+    def get_avatar_mini(self):
+        """Foto pequeña para listas. No lee avatar_data (pesa ~30 KB): las fotos
+        subidas siempre guardan su miniatura al subirse."""
+        if self.avatar_mini:
+            return self.avatar_mini
+        if self.avatar_url:
+            return re.sub(r'=s\d+-c$', '=s96-c', self.avatar_url)
         return None
 
     def get_edad(self):
@@ -742,7 +754,9 @@ class Amistad(models.Model):
 
     class Meta:
         constraints = [
-            models.UniqueConstraint(fields=['solicitante', 'receptor'], name='amistad_unica'),
+            # Una sola fila por pareja, sin importar quién envió: dos solicitudes
+            # cruzadas al mismo tiempo no pueden dejar al amigo repetido
+            models.UniqueConstraint(Least('solicitante', 'receptor'), Greatest('solicitante', 'receptor'), name='amistad_par_unico'),
             models.CheckConstraint(condition=~models.Q(solicitante=models.F('receptor')), name='amistad_no_consigo'),
         ]
 

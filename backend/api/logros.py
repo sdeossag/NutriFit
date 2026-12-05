@@ -32,7 +32,7 @@ SINGULAR = {
 }
 
 
-def _numero(n, texto):
+def numero(n, texto):
     """'{n} días …' con n=1 → '1 día …'."""
     texto = texto.format(n=n)
     if n == 1:
@@ -41,7 +41,7 @@ def _numero(n, texto):
     return texto
 
 
-def _definiciones(objetivo):
+def definiciones(objetivo):
     """(clave, título, descripción con {n}, unidad, ícono, color, niveles)."""
     base = [
         ('sesiones',         'Constancia',        '{n} sesiones completadas',            'sesiones', 'barbell',  '#4ade80', [1, 10, 25, 50, 100]),
@@ -156,7 +156,7 @@ def calcular(user, hoy=None):
     ahora = timezone.now()
 
     resultado = []
-    for clave, titulo, desc, unidad, icono, color, niveles in _definiciones(user.objetivo):
+    for clave, titulo, desc, unidad, icono, color, niveles in definiciones(user.objetivo):
         valor = valores[clave]
         nivel_calculado = sum(1 for umbral in niveles if valor >= umbral)
         guardado = guardados.get(clave)
@@ -174,7 +174,7 @@ def calcular(user, hoy=None):
         resultado.append({
             'clave':           clave,
             'titulo':          titulo,
-            'descripcion':     _numero(siguiente if siguiente is not None else niveles[-1], desc),
+            'descripcion':     numero(siguiente if siguiente is not None else niveles[-1], desc),
             'icono':           icono,
             'color':           color,
             'unidad':          SINGULAR.get(unidad, unidad) if (siguiente if siguiente is not None else valor) == 1 else unidad,

@@ -7,7 +7,9 @@ import {
 import { registrarPeso, getProgresoCompleto, getHistorialEjercicios, getLogros, marcarLogrosVistos, getGastoReal } from '../api'
 import Segmented from '../components/Segmented'
 import CalidadSemana, { TendenciaCalidad } from '../components/CalidadSemana'
-import Amigos, { CLAVE_INVITACION } from '../components/Amigos'
+import Amigos from '../components/Amigos'
+import { olvidarSeccion, seccionPedida } from '../lib/invitacion'
+import { useAvisosAmigos } from '../lib/avisosAmigos'
 import { toast } from '../lib/toast'
 import { haptic, useEntrada } from '../lib/motion'
 import { aNumero, limpiarNumero } from '../lib/numeros'
@@ -812,7 +814,8 @@ export default function ProgressScreen({ t, screen }) {
   const [guardando,  setGuardando]  = useState(false)
   const [animado,    setAnimado]    = useState(false)
   const [vistaRacha, setVistaRacha] = useState('gym')
-  const [seccion,    setSeccion]    = useState(() => (sessionStorage.getItem(CLAVE_INVITACION) ? 'amigos' : 'semana'))
+  // Una notificación de amigos o una invitación pide abrir directo Amigos
+  const [seccion,    setSeccion]    = useState(() => seccionPedida() ?? 'semana')
   const [gastoReal,  setGastoReal]  = useState(null)
   const entrar = useEntrada(screen === 'progress')
 
@@ -848,18 +851,24 @@ export default function ProgressScreen({ t, screen }) {
       })
   }
 
-  // Una notificación de amigos o un enlace de invitación abre directo Amigos
   useEffect(() => {
-    const abrir = () => setSeccion('amigos')
+    olvidarSeccion()
+    const abrir = () => { olvidarSeccion(); setSeccion('amigos') }
     window.addEventListener('nf:abrir-amigos', abrir)
     return () => window.removeEventListener('nf:abrir-amigos', abrir)
   }, [])
 
+  // Se carga una vez por visita y solo si se ve Semana o Mes (Amigos y Cargas
+  // traen lo suyo): así entrar directo a Amigos no pide todo el progreso
+  const cargadoEnVisita = useRef(false)
+  const avisoAmigos = useAvisosAmigos()
   useEffect(() => {
-    if (screen !== 'progress') return
+    if (screen !== 'progress') { cargadoEnVisita.current = false; return }
+    if (cargadoEnVisita.current || (seccion !== 'semana' && seccion !== 'mes')) return
+    cargadoEnVisita.current = true
     cargar()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [screen])
+  }, [screen, seccion])
 
   const guardarPeso = async () => {
     const kg = aNumero(nuevoPeso)
@@ -928,14 +937,18 @@ export default function ProgressScreen({ t, screen }) {
 
       <header className={entrar ? 'nf-enter' : undefined} style={{ padding: '0 4px', marginBottom: '16px' }}>
         <h1 className='nf-large-title'>{t?.progress ?? 'Progreso'}</h1>
-        <p className='nf-subhead'>Tu evolución semanal</p>
+        <p className='nf-subhead'>{seccion === 'amigos' ? 'Entrena acompañado' : 'Tu evolución semanal'}</p>
       </header>
 
       <Segmented
-        label='Periodo'
+        label='Sección'
         value={seccion}
         onChange={setSeccion}
-        options={[{ id: 'semana', label: 'Semana' }, { id: 'mes', label: 'Mes' }, { id: 'pesos', label: 'Cargas' }, { id: 'amigos', label: 'Amigos' }]}
+        options={[{ id: 'semana', label: 'Semana' }, { id: 'mes', label: 'Mes' }, { id: 'pesos', label: 'Cargas' }, {
+          id: 'amigos',
+          label: <>Amigos{avisoAmigos && seccion !== 'amigos' && <span className='nf-aviso' aria-hidden='true' />}</>,
+          ariaLabel: avisoAmigos ? 'Amigos, hay novedades' : undefined,
+        }]}
         style={{ marginBottom: '16px' }}
       />
 

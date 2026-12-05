@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { GoogleLogin } from '@react-oauth/google'
 import { loginGoogle, loginApple } from '../api'
 import bruceFace from '../assets/bruce-face.webp'
+import { leerInvitacion } from '../lib/invitacion'
 
 // Google bloquea iniciar sesión dentro de los navegadores internos de otras apps
 // (error 403 disallowed_useragent). Pasa sobre todo al abrir el enlace desde
@@ -19,11 +20,13 @@ const APP_INTERNA = (() => {
 })()
 const ES_ANDROID = /Android/i.test(UA)
 
-function AvisoNavegadorInterno() {
+function AvisoNavegadorInterno({ invitacion }) {
   const [copiado, setCopiado] = useState(false)
-  const url = window.location.origin + window.location.pathname
+  // La invitación viaja en el enlace: el otro navegador no comparte lo guardado aquí
+  const consulta = invitacion ? `?amigo=${invitacion}` : ''
+  const url = window.location.origin + window.location.pathname + consulta
   // En Android, un intent abre la misma página directamente en Chrome
-  const intentChrome = `intent://${window.location.host}${window.location.pathname}#Intent;scheme=https;package=com.android.chrome;end`
+  const intentChrome = `intent://${window.location.host}${window.location.pathname}${consulta}#Intent;scheme=https;package=com.android.chrome;end`
   const copiar = async () => {
     try { await navigator.clipboard.writeText(url); setCopiado(true) } catch { /* sin portapapeles */ }
   }
@@ -49,6 +52,11 @@ function AvisoNavegadorInterno() {
 export default function LoginScreen({ onLogin }) {
   const [cargando, setCargando] = useState(null)
   const [error, setError]       = useState(null)
+  const [invitacion]            = useState(leerInvitacion)
+  const [codigoCopiado, setCodigoCopiado] = useState(false)
+  const copiarCodigo = async () => {
+    try { await navigator.clipboard.writeText(invitacion); setCodigoCopiado(true) } catch { /* sin portapapeles */ }
+  }
 
   // ── Google ──────────────────────────────────────────────────────────────
   const handleGoogleSuccess = async (credentialResponse) => {
@@ -123,7 +131,25 @@ export default function LoginScreen({ onLogin }) {
       <div className='nf-enter' style={{ animationDelay: '80ms', width: '100%', maxWidth: '380px', margin: '0 auto' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
 
-          {APP_INTERNA ? <AvisoNavegadorInterno /> : (
+          {invitacion && (
+            <div className='nf-card nf-reveal' style={{ padding: '14px 16px', textAlign: 'center' }}>
+              <p className='nf-headline'>Te invitaron a entrenar juntos</p>
+              <p className='nf-footnote' style={{ marginTop: '2px' }}>
+                Entra y la solicitud con el código{' '}
+                <span className='nf-num' style={{ color: 'var(--label)', fontWeight: 700, letterSpacing: '0.06em' }}>
+                  {invitacion.slice(0, 4)}-{invitacion.slice(4)}
+                </span>{' '}
+                quedará lista para enviar.
+              </p>
+              {APP_INTERNA && (
+                <button onClick={copiarCodigo} className='nf-btn nf-btn--plain' style={{ marginTop: '2px' }}>
+                  {codigoCopiado ? 'Código copiado' : 'Copiar código'}
+                </button>
+              )}
+            </div>
+          )}
+
+          {APP_INTERNA ? <AvisoNavegadorInterno invitacion={invitacion} /> : (
           /* Google: capa visual propia, el botón oficial va invisible encima (entrega el id_token) */
           <div style={{ position: 'relative', opacity: cargando && cargando !== 'google' ? 0.4 : 1 }}>
             <div
