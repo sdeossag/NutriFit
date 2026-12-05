@@ -2032,3 +2032,138 @@ class TecnicaEjerciciosTests(Base):
     def test_si_falla_la_ia_igual_llega_la_ficha(self):
         from .chat_plan import resumen
         self.assertIn('cómo se hace Remo con mancuerna', resumen([{'tipo': 'ejercicio', 'id': 'remo-mancuerna', 'nombre': 'Remo con mancuerna'}]))
+
+
+class AmigosTests(Base):
+    """Amigos: código personal, solicitudes, permisos y nada de datos personales."""
+
+    def setUp(self):
+        super().setUp()
+        self.beto = User.objects.create_user('beto', 'beto@test.com', 'x', first_name='Beto', last_name='Ríos', sexo='M')
+        self.api_beto = APIClient()
+        self.api_beto.force_authenticate(self.beto)
+
+    def codigo(self, api):
+        return api.get('/api/amigos/').data['codigo']
+
+    def hacer_amigos(self):
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(self.api_beto.post(f'/api/amigos/{r.data["id"]}/aceptar/').status_code, 200)
+        return r.data['id']
+
+    def test_codigo_y_solicitud(self):
+        codigo = self.codigo(self.api_beto)
+        self.assertEqual(len(codigo), 8)
+        self.assertEqual(self.codigo(self.api_beto), codigo)   # no cambia solo
+        # Se acepta con minúsculas y guiones, como se dicta por WhatsApp
+        r = self.api.post('/api/amigos/agregar/', {'codigo': f'{codigo[:4].lower()}-{codigo[4:]}'}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['nombre'], 'Beto R.')
+        self.assertNotIn('email', str(r.data))
+        datos = self.api_beto.get('/api/amigos/').data
+        self.assertEqual([s['nombre'] for s in datos['recibidas']], ['Ana'])
+        self.assertEqual(datos['amigos'], [])
+        # Repetir no duplica; el propio código no sirve
+        self.assertEqual(self.api.post('/api/amigos/agregar/', {'codigo': codigo}, format='json').status_code, 409)
+        self.assertEqual(self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api)}, format='json').status_code, 400)
+
+    def test_agregar_a_quien_ya_te_escribio_es_aceptar(self):
+        self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        r = self.api_beto.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api)}, format='json')
+        self.assertEqual(r.data['estado'], 'amigos')
+        self.assertEqual(len(self.api.get('/api/amigos/').data['amigos']), 1)
+
+    def test_solo_el_receptor_acepta_y_el_perfil_exige_amistad(self):
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        pk = r.data['id']
+        self.assertEqual(self.api.post(f'/api/amigos/{pk}/aceptar/').status_code, 403)
+        self.assertEqual(self.api.get(f'/api/amigos/{pk}/').status_code, 404)   # pendiente: aún no ve nada
+        # Un tercero no ve ni toca la amistad de otros
+        caro = User.objects.create_user('caro', 'caro@test.com', 'x', first_name='Caro')
+        api_caro = APIClient()
+        api_caro.force_authenticate(caro)
+        self.api_beto.post(f'/api/amigos/{pk}/aceptar/')
+        self.assertEqual(api_caro.get(f'/api/amigos/{pk}/').status_code, 404)
+        self.assertEqual(api_caro.delete(f'/api/amigos/{pk}/').status_code, 404)
+        self.assertEqual(api_caro.post(f'/api/amigos/{pk}/choque/').status_code, 404)
+        self.assertEqual(self.api.get(f'/api/amigos/{pk}/').status_code, 200)
+
+    def test_el_perfil_solo_trae_lo_que_comparte(self):
+        pk = self.hacer_amigos()
+        p = self.api.get(f'/api/amigos/{pk}/').data
+        for clave in ('racha', 'logros', 'mapa', 'marcas'):
+            self.assertIn(clave, p)
+        self.assertNotIn('calidad', p)   # apagada por defecto
+        # Solo estas claves: nada de correo, peso, calorías ni metas
+        self.assertLessEqual(set(p), {'id', 'nombre', 'avatar', 'amigos_desde', 'comparte', 'choque_enviado',
+                                      'racha', 'logros', 'mapa', 'marcas', 'calidad'})
+        self.assertEqual(set(p['mapa']), {'musculos', 'cardio', 'sexo'})
+        self.assertNotIn('@', str(p))
+        r = self.api_beto.patch('/api/amigos/compartir/', {'mapa': False, 'calidad': True}, format='json')
+        self.assertEqual(r.data['compartir']['mapa'], False)
+        p = self.api.get(f'/api/amigos/{pk}/').data
+        self.assertNotIn('mapa', p)
+        self.assertIn('calidad', p)
+        # Solo claves conocidas y booleanas
+        self.assertEqual(self.api_beto.patch('/api/amigos/compartir/', {'peso': True}, format='json').status_code, 400)
+        self.assertEqual(self.api_beto.patch('/api/amigos/compartir/', {'mapa': 'si'}, format='json').status_code, 400)
+
+    def test_logro_de_peso_no_se_comparte(self):
+        from .models import LogroUsuario
+        pk = self.hacer_amigos()
+        ahora = timezone.now()
+        LogroUsuario.objects.create(usuario=self.beto, clave='peso', nivel=2, desbloqueado_en=ahora)
+        LogroUsuario.objects.create(usuario=self.beto, clave='sesiones', nivel=2, desbloqueado_en=ahora)
+        logros = self.api.get(f'/api/amigos/{pk}/').data['logros']
+        self.assertEqual([l['clave'] for l in logros], ['sesiones'])
+        self.assertEqual(logros[0]['descripcion'], '10 sesiones completadas')
+
+    def test_marcas_en_comun(self):
+        pk = self.hacer_amigos()
+
+        def log(user, catalogo, peso, detalle=()):
+            s = SesionGym.objects.create(usuario=user, fecha=HOY, rutina='A', completada=True)
+            EjercicioLog.objects.create(sesion=s, nombre=catalogo, catalogo=catalogo, series=3, reps='10',
+                                        peso_kg=peso, series_detalle=list(detalle))
+        log(self.user, 'press-banca-plano', 50, [{'reps': 10, 'peso_kg': 45}, {'reps': 6, 'peso_kg': 50}])
+        log(self.beto, 'press-banca-plano', 70)
+        log(self.user, 'sentadilla', 60)                 # solo ella: no sale
+        log(self.user, 'jalon-pecho', 40)                      # misma familia, otra variante
+        log(self.beto, 'jalon-neutro', 45)
+        marcas = {m['catalogo']: m for m in self.api.get(f'/api/amigos/{pk}/').data['marcas']}
+        self.assertEqual(marcas['press-banca-plano']['yo'], {'peso': 50.0, 'reps': 6})
+        self.assertEqual(marcas['press-banca-plano']['amigo'], {'peso': 70.0, 'reps': 10})
+        self.assertNotIn('sentadilla', marcas)
+        familia = marcas.get('jalon-neutro')
+        self.assertIsNotNone(familia, marcas.keys())
+        self.assertEqual(familia['yo']['variante'], 'Jalón al pecho')
+
+    def test_choque_uno_por_dia(self):
+        pk = self.hacer_amigos()
+        self.assertEqual(self.api.post(f'/api/amigos/{pk}/choque/').status_code, 201)
+        self.assertEqual(self.api.post(f'/api/amigos/{pk}/choque/').status_code, 409)
+        amigo = self.api_beto.get('/api/amigos/').data['amigos'][0]
+        self.assertTrue(amigo['choque_recibido'])
+
+    def test_bloquear_impide_volver_a_escribir(self):
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(self.api_beto.post(f'/api/amigos/{r.data["id"]}/bloquear/').status_code, 200)
+        # Para Ana el bloqueo se ve igual que un código que no existe
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(r.status_code, 404)
+        bloqueos = self.api_beto.get('/api/amigos/').data['bloqueados']
+        self.assertEqual([b['nombre'] for b in bloqueos], ['Ana'])
+        self.assertEqual(self.api_beto.delete(f'/api/amigos/bloqueos/{bloqueos[0]["id"]}/').status_code, 204)
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(r.status_code, 201)
+
+    def test_codigo_nuevo_invalida_el_anterior_y_hay_limite_de_intentos(self):
+        viejo = self.codigo(self.api_beto)
+        nuevo = self.api_beto.post('/api/amigos/codigo/').data['codigo']
+        self.assertNotEqual(viejo, nuevo)
+        self.assertEqual(self.api.post('/api/amigos/agregar/', {'codigo': viejo}, format='json').status_code, 404)
+        from . import amigos
+        for _ in range(amigos.INTENTOS_DIA):
+            self.api.post('/api/amigos/agregar/', {'codigo': 'ZZZZZZZZ'}, format='json')
+        self.assertEqual(self.api.post('/api/amigos/agregar/', {'codigo': nuevo}, format='json').status_code, 429)

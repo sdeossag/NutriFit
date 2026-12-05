@@ -94,6 +94,10 @@ class Usuario(AbstractUser):
     lesiones               = models.TextField(blank=True, default='')
     # Qué notificaciones recibe y a qué hora (se combina con los valores por defecto)
     ajustes_notif          = models.JSONField(default=dict, blank=True)
+    # Amigos: código personal para que lo agreguen (se crea al abrir Amigos) y
+    # qué ven ellos, encima de amigos.COMPARTIR_POR_DEFECTO
+    codigo_amigo           = models.CharField(max_length=8, unique=True, null=True, blank=True)
+    compartir_amigos       = models.JSONField(default=dict, blank=True)
     # ej: ["vegetariano", "sin_gluten", "sin_lacteos", "sin_cerdo", "halal"]
 
     # ── Control de flujo ──────────────────────────────────────────────────────
@@ -721,3 +725,47 @@ class UsoIA(models.Model):
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=['usuario', 'tipo', 'fecha'], name='uso_ia_unico')]
+
+
+# ──────────────────────────────────────────────
+#  AMIGOS
+# ──────────────────────────────────────────────
+
+class Amistad(models.Model):
+    """Una fila por pareja: quien envió la solicitud y quien la recibe.
+    Pendiente hasta que el otro la acepta; borrarla es rechazar o eliminar."""
+    solicitante = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='amistades_enviadas')
+    receptor    = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='amistades_recibidas')
+    aceptada    = models.BooleanField(default=False)
+    creada      = models.DateTimeField(auto_now_add=True)
+    aceptada_en = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['solicitante', 'receptor'], name='amistad_unica'),
+            models.CheckConstraint(condition=~models.Q(solicitante=models.F('receptor')), name='amistad_no_consigo'),
+        ]
+
+    def otro(self, user):
+        return self.receptor if self.solicitante_id == user.id else self.solicitante
+
+
+class BloqueoAmigo(models.Model):
+    """Quien bloquea deja de existir para el otro: no puede volver a enviarle solicitudes."""
+    usuario   = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='bloqueos')
+    bloqueado = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='bloqueado_por')
+    creado    = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['usuario', 'bloqueado'], name='bloqueo_unico')]
+
+
+class ChoqueAmigo(models.Model):
+    """Un choque de puños: uno por amigo y día."""
+    de     = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='choques_enviados')
+    para   = models.ForeignKey('Usuario', on_delete=models.CASCADE, related_name='choques_recibidos')
+    fecha  = models.DateField()
+    creado = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=['de', 'para', 'fecha'], name='choque_unico_por_dia')]

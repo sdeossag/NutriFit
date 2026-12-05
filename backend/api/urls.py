@@ -1,6 +1,6 @@
 from django.urls import path
 from rest_framework_simplejwt.views import TokenRefreshView
-from . import ejercicios, gasto_real, logros, notificaciones, plan, rutinas, views
+from . import amigos, ejercicios, gasto_real, logros, notificaciones, plan, rutinas, views
 
 urlpatterns = [
     # ───────────────────────── AUTH ─────────────────────────
@@ -90,6 +90,17 @@ urlpatterns = [
     path('push/cron/',                  notificaciones.cron,          name='push-cron'),
     path('notificaciones/ajustes/',     notificaciones.ajustes,       name='notificaciones-ajustes'),
     path('notificaciones/prueba/',      notificaciones.prueba,        name='notificaciones-prueba'),
+
+    # ───────────────────────── AMIGOS ───────────────────────
+    path('amigos/',                     amigos.resumen,             name='amigos'),
+    path('amigos/agregar/',             amigos.agregar,             name='amigos-agregar'),
+    path('amigos/codigo/',              amigos.nuevo_codigo,        name='amigos-codigo'),
+    path('amigos/compartir/',           amigos.compartir,           name='amigos-compartir'),
+    path('amigos/bloqueos/<int:pk>/',   amigos.desbloquear,         name='amigos-desbloquear'),
+    path('amigos/<int:pk>/',            amigos.detalle,             name='amigos-detalle'),
+    path('amigos/<int:pk>/aceptar/',    amigos.aceptar,             name='amigos-aceptar'),
+    path('amigos/<int:pk>/bloquear/',   amigos.bloquear,            name='amigos-bloquear'),
+    path('amigos/<int:pk>/choque/',     amigos.choque,              name='amigos-choque'),
 
     # ─────────────────── HEALTH CHECK ────────────────────────
     path('health/',                     views.health,               name='health'),
