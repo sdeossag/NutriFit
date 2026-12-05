@@ -20,9 +20,8 @@ import logging
 import re
 
 import requests
-from django.db import IntegrityError, transaction
+from django.db import transaction
 from django.http import HttpResponseNotModified
-from django.db.models import F
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes
@@ -30,7 +29,8 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
 from . import catalogo, tecnica
-from .models import EjercicioLog, EjercicioPersonalizado, Rutina, UsoIA
+from .limites import contar_uso
+from .models import EjercicioLog, EjercicioPersonalizado, Rutina
 from .rutinas import peso_con_punto
 
 logger = logging.getLogger(__name__)
@@ -292,17 +292,6 @@ def _pedir_musculos_ia(nombre):
     }, timeout=20))
 
 
-def _contar_uso_ia(user, tipo, limite):
-    """Suma un uso de hoy; False si ya se llegó al límite (no suma)."""
-    hoy = timezone.localdate()
-    try:
-        UsoIA.objects.get_or_create(usuario=user, tipo=tipo, fecha=hoy)
-    except IntegrityError:
-        pass   # otra petición lo creó a la vez
-    # Un solo UPDATE condicionado: dos peticiones simultáneas no se saltan el límite
-    return UsoIA.objects.filter(usuario=user, tipo=tipo, fecha=hoy, cantidad__lt=limite).update(cantidad=F('cantidad') + 1) == 1
-
-
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def detectar_musculos(request):
@@ -314,7 +303,7 @@ def detectar_musculos(request):
     if len(nombre) < 3:
         return Response({'error': 'Escribe el nombre del ejercicio'}, status=status.HTTP_400_BAD_REQUEST)
 
-    if not _contar_uso_ia(request.user, 'musculos', LIMITE_IA_DIA):
+    if not contar_uso(request.user, 'musculos', LIMITE_IA_DIA):
         return Response({'error': 'Por hoy ya no puedo detectar más. Márcalos a mano.'},
                         status=status.HTTP_429_TOO_MANY_REQUESTS)
     try:

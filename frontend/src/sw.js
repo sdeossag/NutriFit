@@ -6,7 +6,15 @@ import { NetworkFirst } from 'workbox-strategies'
 // llega en la primera apertura y no en la segunda, y las etiquetas que iOS lee al
 // instalar (barra de estado) son las del último deploy. Sin red o si tarda más de
 // 3 s, se usa la última que se guardó. Va antes del precache para ganarle la ruta "/".
-registerRoute(new NavigationRoute(new NetworkFirst({ cacheName: 'paginas', networkTimeoutSeconds: 3 })))
+// Una sola copia de la página aunque llegue con ?amigo=… u otros parámetros
+const sinParametros = {
+  cacheKeyWillBeUsed: async ({ request }) => {
+    const url = new URL(request.url)
+    url.search = ''
+    return url.href
+  },
+}
+registerRoute(new NavigationRoute(new NetworkFirst({ cacheName: 'paginas', networkTimeoutSeconds: 3, plugins: [sinParametros] })))
 
 // Inyecta el listado de archivos para precaching — requerido por VitePWA injectManifest
 // (JS, CSS e imágenes llevan hash en el nombre: servirlos desde caché es seguro)

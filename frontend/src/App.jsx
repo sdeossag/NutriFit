@@ -16,7 +16,8 @@ import Sheet, { SheetHeader } from './components/Sheet'
 import { Toaster }       from './components/Toast'
 import Novedades         from './components/Novedades'
 import { marcarNovedadesVistas } from './utils/novedades'
-import { CLAVE_INVITACION } from './components/Amigos'
+import { guardarInvitacion, leerInvitacion, pedirSeccion } from './lib/invitacion'
+import { refrescarAvisos, useAvisosAmigos } from './lib/avisosAmigos'
 
 import bruceFace from './assets/bruce-face.webp'
 
@@ -28,7 +29,7 @@ const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID
   const url = new URL(window.location.href)
   const codigo = url.searchParams.get('amigo')
   if (codigo) {
-    sessionStorage.setItem(CLAVE_INVITACION, codigo.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16))
+    guardarInvitacion(codigo)
     url.searchParams.delete('amigo')
     window.history.replaceState(null, '', url.pathname + url.search)
   }
@@ -86,6 +87,7 @@ export default function App() {
   const mainRef = useRef(null)
   const scrollPorPantalla = useRef({})
   const tecladoAbierto = useTecladoAbierto()
+  const avisoAmigos = useAvisosAmigos()
   const t = T[lang]
 
   const cargarSesion = () => {
@@ -107,10 +109,22 @@ export default function App() {
     if (getAccessToken()) cargarSesion()
   }, [])
 
-  const handleLogin              = (d) => { setUsuario(d); setScreen('home') }
+  // Con una invitación pendiente se llega directo a Progreso → Amigos
+  const inicio                   = () => (leerInvitacion() ? (pedirSeccion('amigos'), 'progress') : 'home')
+  // Solicitudes y choques de puños: al entrar y cada vez que se vuelve a la app
+  const conSesion = Boolean(usuario?.onboarding_completo)
+  useEffect(() => {
+    if (!conSesion) return
+    refrescarAvisos()
+    const alVolver = () => { if (document.visibilityState === 'visible') refrescarAvisos() }
+    document.addEventListener('visibilitychange', alVolver)
+    return () => document.removeEventListener('visibilitychange', alVolver)
+  }, [conSesion])
+
+  const handleLogin              = (d) => { setUsuario(d); setScreen(inicio()) }
   const handleLogout             = ()  => { setPerfilAbierto(false); setUsuario(null); setScreen('home') }
   // Una cuenta recién creada no necesita ver qué cambió: para ella todo es nuevo
-  const handleOnboardingComplete = (d) => { marcarNovedadesVistas(); setUsuario(d) }
+  const handleOnboardingComplete = (d) => { marcarNovedadesVistas(); setUsuario(d); setScreen(inicio()) }
 
   // Cada pestaña recuerda su scroll (como iOS). Tocar la pestaña activa sube al inicio.
   const cambiarPantalla = useCallback((id) => {
@@ -139,7 +153,7 @@ export default function App() {
       setPerfilAbierto(false)
       setScreen(PANTALLA[destino])
       if (destino === 'plan') setTimeout(() => window.dispatchEvent(new CustomEvent('nf:abrir-plan', { detail: { dia } })), 350)
-      if (destino === 'amigos') window.dispatchEvent(new Event('nf:abrir-amigos'))
+      if (destino === 'amigos') { pedirSeccion('amigos'); window.dispatchEvent(new Event('nf:abrir-amigos')) }
     }
     const url = new URL(window.location.href)
     const abrir = url.searchParams.get('abrir')
@@ -149,7 +163,7 @@ export default function App() {
       navegar(abrir)
     }
     // Enlace de invitación (?amigo=CÓDIGO): Amigos lo deja escrito para enviar la solicitud
-    if (sessionStorage.getItem(CLAVE_INVITACION)) navegar('amigos')
+    if (leerInvitacion()) navegar('amigos')
     const alMensaje = (e) => { if (e.data?.tipo === 'nf:navegar') navegar(e.data.destino) }
     // Desde dentro de la app (p. ej. "Ver plan" en el chat de Bruce)
     const alPedido = (e) => navegar(e.detail?.destino, e.detail?.dia)
@@ -224,6 +238,7 @@ export default function App() {
           onSelect={cambiarPantalla}
           labels={t.nav}
           hidden={tecladoAbierto}
+          avisos={{ progress: avisoAmigos }}
         />
       </div>
 

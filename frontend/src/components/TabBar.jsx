@@ -61,7 +61,7 @@ function Contenido({ tab, label, batman }) {
   )
 }
 
-export default function TabBar({ screen, onSelect, labels, hidden }) {
+export default function TabBar({ screen, onSelect, labels, hidden, avisos }) {
   const navRef  = useRef(null)
   const pillRef = useRef(null)
   const btnRefs = useRef([])
@@ -373,7 +373,7 @@ export default function TabBar({ screen, onSelect, labels, hidden }) {
             ref={el => (btnRefs.current[i] = el)}
             onClick={() => onSelect(tab.id)}
             aria-current={tab.id === screen ? 'page' : undefined}
-            aria-label={label}
+            aria-label={avisos?.[tab.id] ? `${label}, hay novedades` : label}
             className='no-press nf-tabbar-btn'
           >
             {/* Las dos capas cambian juntas: si solo la iluminada se pone la máscara,
@@ -384,6 +384,7 @@ export default function TabBar({ screen, onSelect, labels, hidden }) {
             <span ref={el => (litRefs.current[i] = el)} className='nf-tabbar-layer nf-tabbar-lit' aria-hidden='true'>
               <Contenido tab={tab} label={label} batman={enmascarado} />
             </span>
+            {avisos?.[tab.id] && <span className='nf-aviso' aria-hidden='true' style={{ position: 'absolute', top: '9px', left: 'calc(50% + 10px)' }} />}
           </button>
         )
       })}

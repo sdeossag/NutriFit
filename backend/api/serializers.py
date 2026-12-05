@@ -81,14 +81,23 @@ class MetasSerializer(serializers.ModelSerializer):
         return super().update(instance, validated_data)
 
 
-def _avatar_a_data_url(archivo, lado=256):
+def _avatar_a_data_url(archivo, lado=256, calidad=85):
     """Endereza, recorta al centro en cuadrado y reduce la foto de perfil."""
     archivo.seek(0)
     img = ImageOps.exif_transpose(Image.open(archivo)).convert('RGB')
     img = ImageOps.fit(img, (lado, lado), Image.LANCZOS)
     buf = io.BytesIO()
-    img.save(buf, 'JPEG', quality=85, optimize=True)
+    img.save(buf, 'JPEG', quality=calidad, optimize=True)
     return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+
+def avatar_mini(data_url):
+    """La foto guardada (data URL) a 96 px, para listas. '' si no se puede leer."""
+    try:
+        crudo = base64.b64decode(data_url.split(',', 1)[1])
+        return _avatar_a_data_url(io.BytesIO(crudo), lado=96, calidad=80)
+    except Exception:   # noqa: BLE001 — sin miniatura se usa la foto grande
+        return ''
 
 
 class PerfilUpdateSerializer(serializers.ModelSerializer):
@@ -103,6 +112,7 @@ class PerfilUpdateSerializer(serializers.ModelSerializer):
         foto = validated_data.pop('avatar', None)
         if foto is not None:
             instance.avatar_data = _avatar_a_data_url(foto)
+            instance.avatar_mini = avatar_mini(instance.avatar_data)
         return super().update(instance, validated_data)
 
 

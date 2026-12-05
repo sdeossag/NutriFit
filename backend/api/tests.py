@@ -2096,7 +2096,7 @@ class AmigosTests(Base):
             self.assertIn(clave, p)
         self.assertNotIn('calidad', p)   # apagada por defecto
         # Solo estas claves: nada de correo, peso, calorías ni metas
-        self.assertLessEqual(set(p), {'id', 'nombre', 'avatar', 'amigos_desde', 'comparte', 'choque_enviado',
+        self.assertLessEqual(set(p), {'id', 'nombre', 'avatar', 'amigos_desde', 'comparte', 'choque_enviado', 'choque_recibido',
                                       'racha', 'logros', 'mapa', 'marcas', 'calidad'})
         self.assertEqual(set(p['mapa']), {'musculos', 'cardio', 'sexo'})
         self.assertNotIn('@', str(p))
@@ -2135,9 +2135,16 @@ class AmigosTests(Base):
         self.assertEqual(marcas['press-banca-plano']['yo'], {'peso': 50.0, 'reps': 6})
         self.assertEqual(marcas['press-banca-plano']['amigo'], {'peso': 70.0, 'reps': 10})
         self.assertNotIn('sentadilla', marcas)
+        self.assertTrue(marcas['press-banca-plano']['misma'])
         familia = marcas.get('jalon-neutro')
         self.assertIsNotNone(familia, marcas.keys())
+        self.assertFalse(familia['misma'])   # otra variante: se muestran juntas, sin ganador
         self.assertEqual(familia['yo']['variante'], 'Jalón al pecho')
+        # Misma familia pero otro equipo (barra contra mancuernas) no se compara
+        log(self.user, 'press-mancuernas-inclinado', 30)
+        log(self.beto, 'press-banca-inclinado', 80)
+        marcas = {m['catalogo']: m for m in self.api.get(f'/api/amigos/{pk}/').data['marcas']}
+        self.assertNotIn('press-banca-inclinado', marcas)
 
     def test_choque_uno_por_dia(self):
         pk = self.hacer_amigos()
@@ -2167,3 +2174,101 @@ class AmigosTests(Base):
         for _ in range(amigos.INTENTOS_DIA):
             self.api.post('/api/amigos/agregar/', {'codigo': 'ZZZZZZZZ'}, format='json')
         self.assertEqual(self.api.post('/api/amigos/agregar/', {'codigo': nuevo}, format='json').status_code, 429)
+
+    def test_solicitudes_cruzadas_no_duplican(self):
+        from django.db import IntegrityError, transaction
+        from .models import Amistad
+        Amistad.objects.create(solicitante=self.beto, receptor=self.user)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Amistad.objects.create(solicitante=self.user, receptor=self.beto)   # la pareja es una sola
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(r.data['estado'], 'amigos')
+        self.assertEqual(len(self.api_beto.get('/api/amigos/').data['amigos']), 1)
+
+    def test_aceptar_lo_que_ya_cancelaron_da_404(self):
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        self.assertEqual(self.api.delete(f'/api/amigos/{r.data["id"]}/').status_code, 204)
+        self.assertEqual(self.api_beto.post(f'/api/amigos/{r.data["id"]}/aceptar/').status_code, 404)
+
+    def test_quien_bloqueo_sabe_que_bloqueo(self):
+        r = self.api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api_beto)}, format='json')
+        b = self.api_beto.post(f'/api/amigos/{r.data["id"]}/bloquear/').data
+        self.assertIn('bloqueo', b)
+        r = self.api_beto.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api)}, format='json')
+        self.assertEqual(r.status_code, 409)
+        self.assertIn('bloqueado', r.data['error'])
+
+    def test_bloquear_un_amigo_quita_el_perfil(self):
+        pk = self.hacer_amigos()
+        self.assertEqual(self.api.post(f'/api/amigos/{pk}/bloquear/').status_code, 200)
+        self.assertEqual(self.api_beto.get(f'/api/amigos/{pk}/').status_code, 404)
+        self.assertEqual(self.api_beto.get('/api/amigos/').data['amigos'], [])
+
+    def test_cuenta_desactivada_desaparece(self):
+        pk = self.hacer_amigos()
+        self.beto.is_active = False
+        self.beto.save()
+        self.assertEqual(self.api.get('/api/amigos/').data['amigos'], [])
+        self.assertEqual(self.api.get(f'/api/amigos/{pk}/').status_code, 404)
+
+    def test_logros_de_comida_solo_con_la_calidad(self):
+        from .models import LogroUsuario
+        pk = self.hacer_amigos()
+        LogroUsuario.objects.create(usuario=self.beto, clave='calorias', nivel=1, desbloqueado_en=timezone.now())
+        self.assertEqual(self.api.get(f'/api/amigos/{pk}/').data['logros'], [])
+        self.api_beto.patch('/api/amigos/compartir/', {'calidad': True}, format='json')
+        self.assertEqual([l['clave'] for l in self.api.get(f'/api/amigos/{pk}/').data['logros']], ['calorias'])
+
+    def test_racha_apagada_y_pendientes(self):
+        pk = self.hacer_amigos()
+        self.api_beto.patch('/api/amigos/compartir/', {'racha': False}, format='json')
+        self.assertIsNone(self.api.get('/api/amigos/').data['amigos'][0]['entrenos_semana'])
+        self.assertNotIn('racha', self.api.get(f'/api/amigos/{pk}/').data)
+        self.assertEqual(self.api_beto.patch('/api/amigos/compartir/', {}, format='json').status_code, 400)
+        self.assertEqual(self.api_beto.patch('/api/amigos/compartir/', [1], format='json').status_code, 400)
+        caro = User.objects.create_user('caro', 'caro@test.com', 'x', first_name='Caro')
+        api_caro = APIClient()
+        api_caro.force_authenticate(caro)
+        api_caro.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api)}, format='json')
+        self.api_beto.post(f'/api/amigos/{pk}/choque/')
+        self.assertEqual(self.api.get('/api/amigos/pendientes/').data, {'solicitudes': 1, 'choques': 1})
+
+    def test_resumen_sin_consultas_por_amigo(self):
+        self.hacer_amigos()
+        for i in range(4):
+            otro = User.objects.create_user(f'u{i}', f'u{i}@test.com', 'x', first_name=f'U{i}')
+            api = APIClient()
+            api.force_authenticate(otro)
+            r = api.post('/api/amigos/agregar/', {'codigo': self.codigo(self.api)}, format='json')
+            self.api.post(f'/api/amigos/{r.data["id"]}/aceptar/')
+        self.codigo(self.api)
+        with CaptureQueriesContext(connection) as q:
+            r = self.api.get('/api/amigos/')
+        self.assertEqual(len(r.data['amigos']), 5)
+        self.assertLessEqual(len(q), 8, [c['sql'] for c in q])
+
+    def test_amigos_desde_en_hora_local(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from .models import Amistad
+        pk = self.hacer_amigos()
+        # 30 de noviembre, 20:00 en Bogotá = 1 de diciembre en UTC
+        Amistad.objects.filter(pk=pk).update(aceptada_en=datetime(2026, 12, 1, 1, 0, tzinfo=ZoneInfo('UTC')))
+        self.assertEqual(self.api.get(f'/api/amigos/{pk}/').data['amigos_desde'], '2026-11-30')
+
+    def test_aviso_respeta_ajustes_y_silencio(self):
+        from datetime import datetime
+        from zoneinfo import ZoneInfo
+        from . import amigos
+        bogota = ZoneInfo('America/Bogota')
+        with mock.patch('api.notificaciones.enviar_a_usuario') as enviar:
+            with mock.patch('django.utils.timezone.localtime', return_value=datetime(2026, 9, 22, 23, 0, tzinfo=bogota)):
+                amigos.enviar_aviso(self.beto.id, 'amigos-choque', 't', 'c', 'k')   # 23:00: silencio
+            enviar.assert_not_called()
+            with mock.patch('django.utils.timezone.localtime', return_value=datetime(2026, 9, 22, 12, 0, tzinfo=bogota)):
+                amigos.enviar_aviso(self.beto.id, 'amigos-choque', 't', 'c', 'k')
+                self.assertEqual(enviar.call_count, 1)
+                self.beto.ajustes_notif = {'amigos': {'activo': False}}
+                self.beto.save()
+                amigos.enviar_aviso(self.beto.id, 'amigos-choque', 't', 'c', 'k')
+                self.assertEqual(enviar.call_count, 1)   # apagado

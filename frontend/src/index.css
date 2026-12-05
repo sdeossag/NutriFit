@@ -682,6 +682,28 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
   background: var(--green);
   animation: nf-dot 1.2s ease-in-out infinite;
 }
+/* Solo para lectores de pantalla */
+.nf-solo-lector {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Botón pequeño a la vista con área de toque de 44 px */
+.nf-toque-44 { position: relative; }
+.nf-toque-44::after { content: ''; position: absolute; inset: -5px; }
+/* Punto de "hay algo nuevo" (solicitudes de amistad, choques de puños) */
+.nf-aviso {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--red);
+  box-shadow: 0 0 0 2px var(--bg);
+  flex-shrink: 0;
+}
 .nf-spinner { animation: nf-spin 0.7s linear infinite; }
 
 /* Skeleton para cargas: comunica estructura en vez de "Cargando…" */

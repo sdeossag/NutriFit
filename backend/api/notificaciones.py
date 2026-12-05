@@ -46,6 +46,7 @@ AJUSTES_POR_DEFECTO = {
     'agua':    {'activo': True, 'horas': ['10:00', '13:00', '16:00', '19:00']},
     'racha':   {'activo': True, 'hora': '20:30'},
     'resumen': {'activo': True, 'dia': 6, 'hora': '19:00'},   # 6 = domingo
+    'amigos':  {'activo': True},   # solicitudes y choques de puños (los envía la persona, no Bruce)
     'silencio': {'desde': '22:00', 'hasta': '07:00'},
     'maximo_dia': 6,
 }
@@ -115,6 +116,8 @@ def _validar_ajustes(datos):
                 if int(d['dia']) not in range(7):
                     raise ValueError('Día inválido')
                 limpio['resumen']['dia'] = int(d['dia'])
+        if 'amigos' in datos and 'activo' in datos['amigos']:
+            limpio['amigos'] = {'activo': bool(datos['amigos']['activo'])}
         if 'silencio' in datos:
             d = datos['silencio']
             limpio['silencio'] = {k: hora(d[k]) for k in ('desde', 'hasta') if k in d}
@@ -140,6 +143,7 @@ def _send_push(sub, carga):
             vapid_private_key=settings.VAPID_PRIVATE_KEY,
             vapid_claims={'sub': f'mailto:{settings.VAPID_CLAIM_EMAIL}'},
             ttl=60 * 60 * 3,   # si el teléfono está apagado, después de 3 h ya no sirve
+            timeout=5,         # sin esto, un servicio de push colgado deja la petición esperando
             headers={'Urgency': 'normal'},
         )
         return True
@@ -173,7 +177,7 @@ def _hora(texto):
     return time(h, m)
 
 
-def _en_silencio(ajustes, ahora):
+def en_silencio(ajustes, ahora):
     desde, hasta = _hora(ajustes['silencio']['desde']), _hora(ajustes['silencio']['hasta'])
     t = ahora.time()
     return (desde <= t or t < hasta) if desde > hasta else (desde <= t < hasta)
@@ -258,9 +262,10 @@ def pendientes(user, ahora):
     """Lista de notificaciones a enviar ahora: (tipo, clave, titulo, situacion, respaldo, destino)."""
     ajustes = ajustes_de(user)
     hoy = ahora.date()
-    if _en_silencio(ajustes, ahora):
+    if en_silencio(ajustes, ahora):
         return []
-    enviadas_hoy = NotificacionEnviada.objects.filter(usuario=user, enviada__date=hoy).count()
+    # Los avisos de amigos no gastan el cupo de Bruce (tienen el suyo, ver amigos.py)
+    enviadas_hoy = NotificacionEnviada.objects.filter(usuario=user, enviada__date=hoy).exclude(tipo__startswith='amigos').count()
     cupo = ajustes['maximo_dia'] - enviadas_hoy
     if cupo <= 0:
         return []

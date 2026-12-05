@@ -5,7 +5,7 @@
 import { useEffect, useState } from 'react'
 import {
   IconBell, IconChevronLeft, IconChevronRight, IconToolsKitchen2, IconBarbell, IconDroplet,
-  IconFlame, IconChartBar, IconMoon, IconMinus, IconPlus, IconX, IconSend,
+  IconFlame, IconChartBar, IconMoon, IconMinus, IconPlus, IconX, IconSend, IconUsers,
 } from '@tabler/icons-react'
 import { getAjustesNotif, guardarAjustesNotif, probarNotificacion } from '../api'
 import { desuscribir, esIOSSinInstalar, estasSuscrito, permisoActual, soportaNotificaciones, suscribir } from '../utils/notificaciones'
@@ -226,6 +226,9 @@ export function PaginaNotificaciones({ onVolver }) {
               <Hora valor={a.resumen.hora} etiqueta='Hora del resumen' onCambiar={h => guardar({ resumen: { hora: h } })} />
             </FilaHora>
           </Tipo>
+
+          <Tipo icono={IconUsers} tint='var(--green)' titulo='Amigos' desc='Solicitudes y choques de puños; respeta el silencio'
+            activo={a.amigos?.activo ?? true} onActivo={v => guardar({ amigos: { activo: v } })} />
         </div>
 
         <h3 className='nf-section-label'>Sin molestar</h3>

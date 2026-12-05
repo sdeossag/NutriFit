@@ -93,6 +93,7 @@ urlpatterns = [
 
     # ───────────────────────── AMIGOS ───────────────────────
     path('amigos/',                     amigos.resumen,             name='amigos'),
+    path('amigos/pendientes/',          amigos.pendientes,          name='amigos-pendientes'),
     path('amigos/agregar/',             amigos.agregar,             name='amigos-agregar'),
     path('amigos/codigo/',              amigos.nuevo_codigo,        name='amigos-codigo'),
     path('amigos/compartir/',           amigos.compartir,           name='amigos-compartir'),
