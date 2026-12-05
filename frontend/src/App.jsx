@@ -16,10 +16,23 @@ import Sheet, { SheetHeader } from './components/Sheet'
 import { Toaster }       from './components/Toast'
 import Novedades         from './components/Novedades'
 import { marcarNovedadesVistas } from './utils/novedades'
+import { CLAVE_INVITACION } from './components/Amigos'
 
 import bruceFace from './assets/bruce-face.webp'
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID
+
+// Enlace de invitación (?amigo=CÓDIGO): se guarda antes de todo para que
+// sobreviva al inicio de sesión y al onboarding, y se quita de la dirección
+{
+  const url = new URL(window.location.href)
+  const codigo = url.searchParams.get('amigo')
+  if (codigo) {
+    sessionStorage.setItem(CLAVE_INVITACION, codigo.replace(/[^a-zA-Z0-9]/g, '').slice(0, 16))
+    url.searchParams.delete('amigo')
+    window.history.replaceState(null, '', url.pathname + url.search)
+  }
+}
 
 // En táctil, el teclado tapa la barra de pestañas: la escondemos mientras se escribe
 function useTecladoAbierto() {
@@ -120,12 +133,13 @@ export default function App() {
   // Tocar una notificación abre la pantalla que corresponde: llega por la URL
   // (?abrir=…) si la app estaba cerrada, o como mensaje del service worker.
   useEffect(() => {
-    const PANTALLA = { plan: 'food', comida: 'food', agua: 'food', gym: 'gym', progreso: 'progress', inicio: 'home' }
+    const PANTALLA = { plan: 'food', comida: 'food', agua: 'food', gym: 'gym', progreso: 'progress', amigos: 'progress', inicio: 'home' }
     const navegar = (destino, dia) => {
       if (!PANTALLA[destino]) return
       setPerfilAbierto(false)
       setScreen(PANTALLA[destino])
       if (destino === 'plan') setTimeout(() => window.dispatchEvent(new CustomEvent('nf:abrir-plan', { detail: { dia } })), 350)
+      if (destino === 'amigos') window.dispatchEvent(new Event('nf:abrir-amigos'))
     }
     const url = new URL(window.location.href)
     const abrir = url.searchParams.get('abrir')
@@ -134,6 +148,8 @@ export default function App() {
       window.history.replaceState(null, '', url.pathname + url.search)
       navegar(abrir)
     }
+    // Enlace de invitación (?amigo=CÓDIGO): Amigos lo deja escrito para enviar la solicitud
+    if (sessionStorage.getItem(CLAVE_INVITACION)) navegar('amigos')
     const alMensaje = (e) => { if (e.data?.tipo === 'nf:navegar') navegar(e.data.destino) }
     // Desde dentro de la app (p. ej. "Ver plan" en el chat de Bruce)
     const alPedido = (e) => navegar(e.detail?.destino, e.detail?.dia)

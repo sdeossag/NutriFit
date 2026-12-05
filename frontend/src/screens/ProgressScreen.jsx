@@ -7,6 +7,7 @@ import {
 import { registrarPeso, getProgresoCompleto, getHistorialEjercicios, getLogros, marcarLogrosVistos, getGastoReal } from '../api'
 import Segmented from '../components/Segmented'
 import CalidadSemana, { TendenciaCalidad } from '../components/CalidadSemana'
+import Amigos, { CLAVE_INVITACION } from '../components/Amigos'
 import { toast } from '../lib/toast'
 import { haptic, useEntrada } from '../lib/motion'
 import { aNumero, limpiarNumero } from '../lib/numeros'
@@ -811,7 +812,7 @@ export default function ProgressScreen({ t, screen }) {
   const [guardando,  setGuardando]  = useState(false)
   const [animado,    setAnimado]    = useState(false)
   const [vistaRacha, setVistaRacha] = useState('gym')
-  const [seccion,    setSeccion]    = useState('semana')
+  const [seccion,    setSeccion]    = useState(() => (sessionStorage.getItem(CLAVE_INVITACION) ? 'amigos' : 'semana'))
   const [gastoReal,  setGastoReal]  = useState(null)
   const entrar = useEntrada(screen === 'progress')
 
@@ -846,6 +847,13 @@ export default function ProgressScreen({ t, screen }) {
         requestAnimationFrame(() => setAnimado(true))
       })
   }
+
+  // Una notificación de amigos o un enlace de invitación abre directo Amigos
+  useEffect(() => {
+    const abrir = () => setSeccion('amigos')
+    window.addEventListener('nf:abrir-amigos', abrir)
+    return () => window.removeEventListener('nf:abrir-amigos', abrir)
+  }, [])
 
   useEffect(() => {
     if (screen !== 'progress') return
@@ -927,20 +935,21 @@ export default function ProgressScreen({ t, screen }) {
         label='Periodo'
         value={seccion}
         onChange={setSeccion}
-        options={[{ id: 'semana', label: 'Semana' }, { id: 'mes', label: 'Mes' }, { id: 'pesos', label: 'Cargas' }]}
+        options={[{ id: 'semana', label: 'Semana' }, { id: 'mes', label: 'Mes' }, { id: 'pesos', label: 'Cargas' }, { id: 'amigos', label: 'Amigos' }]}
         style={{ marginBottom: '16px' }}
       />
 
       {seccion === 'pesos' && <TabPesos />}
+      {seccion === 'amigos' && <Amigos activo={screen === 'progress'} />}
 
-      {seccion !== 'pesos' && cargando && !data && (
+      {(seccion === 'semana' || seccion === 'mes') && cargando && !data && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }} aria-busy='true'>
           <div className='nf-skeleton' style={{ height: '170px', borderRadius: 'var(--r-lg)' }} />
           <div className='nf-skeleton' style={{ height: '200px', borderRadius: 'var(--r-lg)' }} />
         </div>
       )}
 
-      {seccion !== 'pesos' && error && !data && <ErrorCarga onRetry={cargar} />}
+      {(seccion === 'semana' || seccion === 'mes') && error && !data && <ErrorCarga onRetry={cargar} />}
 
       {data && seccion === 'semana' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
