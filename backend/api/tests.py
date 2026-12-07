@@ -2272,3 +2272,150 @@ class AmigosTests(Base):
                 self.beto.save()
                 amigos.enviar_aviso(self.beto.id, 'amigos-choque', 't', 'c', 'k')
                 self.assertEqual(enviar.call_count, 1)   # apagado
+
+
+class EntrenoChatTests(Base):
+    """Bruce registra en el gym lo que se hizo en una sesión que cambia cada vez (Terapia X-Move)."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import SesionChat
+        self.chat = SesionChat.objects.create(usuario=self.user)
+        self.rutina = Rutina.objects.create(usuario=self.user, nombre='Terapia X-Move', emoji='🧘', ejercicios=[
+            {'nombre': 'Caminadora', 'musculo': 'Cardio', 'series': 1, 'reps': '10 min', 'peso': '—'},
+        ])
+        Rutina.objects.create(usuario=self.user, nombre='Pierna', ejercicios=[])
+
+    herramienta = ChatPlanTests.herramienta
+
+    def enviar(self, args, texto='hoy en xmove hice esto', respuesta='Listo, quedó tu Terapia X-Move.'):
+        ia = iter([self.herramienta('registrar_entreno', args), {'content': respuesta}])
+        with en(HOY), mock.patch('api.views._groq_mensaje', side_effect=lambda payload: next(ia)):
+            return self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'mensaje': texto}, format='json')
+
+    EJERCICIOS = [
+        {'nombre': 'Sentadilla búlgara', 'series': 3, 'reps': '12', 'peso_kg': 8},
+        {'nombre': 'Puente de glúteo', 'series': 3, 'reps': '15'},
+        {'nombre': 'Banda lateral', 'reps': '20', 'notas': 'banda roja'},
+    ]
+
+    def test_registra_la_sesion_a_la_medida_sin_tocar_la_rutina_base(self):
+        r = self.enviar({'rutina': 'terapia xmove', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS})
+        self.assertEqual(r.status_code, 201, r.data)
+        accion = r.data['mensaje_bruce']['acciones'][0]
+        self.assertEqual((accion['tipo'], accion['rutina'], accion['dia']), ('entreno_registrado', 'Terapia X-Move', 'hoy'))
+        self.assertNotIn('antes', accion)   # lo de deshacer no sale del servidor
+        s = SesionGym.objects.get(usuario=self.user, fecha=HOY, rutina_ref=self.rutina)
+        self.assertTrue(s.completada and s.rutina_snapshot['medida'])
+        self.assertEqual([e['nombre'] for e in s.rutina_snapshot['ejercicios']], ['Sentadilla búlgara', 'Puente de glúteo', 'Banda lateral'])
+        logs = {e.nombre: e for e in s.ejercicios.all()}
+        self.assertEqual((logs['Sentadilla búlgara'].peso_kg, logs['Sentadilla búlgara'].series), (8, 3))
+        self.assertEqual(logs['Banda lateral'].series, 1)
+        self.assertEqual(logs['Banda lateral'].notas, 'banda roja')
+        # Cada registro se une a su ejercicio de la lista por uid
+        uids = {e['nombre']: e['uid'] for e in s.rutina_snapshot['ejercicios']}
+        self.assertTrue(all(logs[n].ejercicio_uid == u for n, u in uids.items()))
+        self.rutina.refresh_from_db()
+        self.assertEqual([e['nombre'] for e in self.rutina.ejercicios], ['Caminadora'])
+
+    def test_guardar_desde_gym_conserva_la_lista_a_la_medida(self):
+        self.enviar({'rutina': 'Terapia X-Move', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS[:1]})
+        uid = SesionGym.objects.get(rutina_ref=self.rutina).rutina_snapshot['ejercicios'][0]['uid']
+        with en(HOY):
+            r = self.api.post('/api/sesiones/registrar/', {
+                'fecha': HOY.isoformat(), 'rutina_ref': self.rutina.id,
+                'ejercicios': [{'nombre': 'Sentadilla búlgara', 'series': 3, 'reps': '12', 'peso_kg': 10, 'uid': uid}],
+            }, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        s = SesionGym.objects.get(rutina_ref=self.rutina)
+        self.assertEqual(s.rutina_snapshot['ejercicios'][0]['nombre'], 'Sentadilla búlgara')
+        self.assertEqual(s.ejercicios.get().peso_kg, 10)
+
+    def test_deshacer_borra_la_sesion_o_la_devuelve_como_estaba(self):
+        r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'ayer', 'ejercicios': self.EJERCICIOS})
+        msg = r.data['mensaje_bruce']['id']
+        self.assertTrue(SesionGym.objects.filter(fecha=HOY - timedelta(days=1)).exists())
+        d = self.api.post(f'/api/chat/mensajes/{msg}/deshacer-entreno/', {'indice': 0}, format='json')
+        self.assertEqual(d.status_code, 200, d.data)
+        self.assertFalse(SesionGym.objects.filter(rutina_ref=self.rutina).exists())
+        # Dos veces no falla, y queda marcado en el mensaje
+        self.assertEqual(self.api.post(f'/api/chat/mensajes/{msg}/deshacer-entreno/', {'indice': 0}, format='json').status_code, 200)
+        from .models import MensajeChat
+        self.assertTrue(MensajeChat.objects.get(pk=msg).acciones[0]['deshecho'])
+
+        # Si ya había una sesión ese día, vuelve a como estaba
+        s = SesionGym.objects.create(usuario=self.user, fecha=HOY, rutina='A', rutina_ref=self.rutina, completada=True)
+        EjercicioLog.objects.create(sesion=s, nombre='Caminadora', series=1, reps='10 min')
+        r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS})
+        self.api.post(f"/api/chat/mensajes/{r.data['mensaje_bruce']['id']}/deshacer-entreno/", {'indice': 0}, format='json')
+        s.refresh_from_db()
+        self.assertEqual([e.nombre for e in s.ejercicios.all()], ['Caminadora'])
+        self.assertFalse(s.rutina_snapshot.get('medida'))
+
+    def test_actualizar_base_solo_si_se_pide_y_se_deshace(self):
+        r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS, 'actualizar_base': True})
+        self.rutina.refresh_from_db()
+        self.assertEqual(len(self.rutina.ejercicios), 3)
+        self.api.post(f"/api/chat/mensajes/{r.data['mensaje_bruce']['id']}/deshacer-entreno/", {'indice': 0}, format='json')
+        self.rutina.refresh_from_db()
+        self.assertEqual([e['nombre'] for e in self.rutina.ejercicios], ['Caminadora'])
+
+    def test_rutina_desconocida_o_ajena_no_registra(self):
+        otro = User.objects.create_user('beto', 'b@test.com', 'x')
+        Rutina.objects.create(usuario=otro, nombre='Yoga', ejercicios=[])
+        r = self.enviar({'rutina': 'Yoga', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS}, respuesta='¿Cuál rutina?')
+        self.assertEqual(r.data['mensaje_bruce']['acciones'], [])
+        self.assertFalse(SesionGym.objects.exists())
+
+    def test_no_se_deshace_el_mensaje_de_otra_persona(self):
+        r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'hoy', 'ejercicios': self.EJERCICIOS})
+        otro = APIClient()
+        otro.force_authenticate(User.objects.create_user('beto', 'b@test.com', 'x'))
+        d = otro.post(f"/api/chat/mensajes/{r.data['mensaje_bruce']['id']}/deshacer-entreno/", {'indice': 0}, format='json')
+        self.assertEqual(d.status_code, 404)
+        self.assertTrue(SesionGym.objects.filter(rutina_ref=self.rutina).exists())
+
+
+class FotoChatTests(Base):
+    """Fotos en el chat: el modelo de visión las lee y Bruce recibe el texto."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import SesionChat
+        self.chat = SesionChat.objects.create(usuario=self.user)
+
+    @staticmethod
+    def foto():
+        import base64
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new('RGB', (900, 600), (200, 30, 30)).save(buf, 'JPEG')
+        return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()
+
+    def test_la_foto_llega_como_texto_y_se_guarda_solo_la_miniatura(self):
+        with en(HOY), mock.patch('api.views._groq_chat', return_value='Pizarra: sentadilla 3x12, plancha 3x30 s') as vision, \
+                mock.patch('api.views._groq_mensaje', return_value={'content': '¿Lo registro en tu terapia?'}) as chat:
+            r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'mensaje': '', 'imagen': self.foto()}, format='json')
+        self.assertEqual(r.status_code, 201, r.data)
+        from django.conf import settings
+        self.assertEqual(vision.call_args.args[0]['model'], settings.GROQ_MODEL)
+        self.assertIn('Pizarra: sentadilla 3x12', chat.call_args.args[0]['messages'][-1]['content'])
+        usuario = r.data['mensaje_usuario']
+        self.assertTrue(usuario['imagen'].startswith('data:image/jpeg;base64,'))
+        self.assertLess(len(usuario['imagen']), 60_000)
+        self.chat.refresh_from_db()
+        self.assertEqual(self.chat.titulo, 'Foto')
+
+    def test_tope_diario_de_fotos(self):
+        from .views import FOTOS_CHAT_DIA
+        with en(HOY), mock.patch('api.views._groq_chat', return_value='algo'), \
+                mock.patch('api.views._groq_mensaje', return_value={'content': 'ok'}):
+            for _ in range(FOTOS_CHAT_DIA):
+                self.assertEqual(self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'imagen': self.foto()}, format='json').status_code, 201)
+            r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'imagen': self.foto()}, format='json')
+        self.assertEqual(r.status_code, 429)
+
+    def test_rechaza_lo_que_no_es_imagen(self):
+        r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'imagen': 'javascript:alert(1)'}, format='json')
+        self.assertEqual(r.status_code, 400)

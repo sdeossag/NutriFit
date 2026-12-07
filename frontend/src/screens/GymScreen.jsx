@@ -1317,6 +1317,8 @@ export default function GymScreen({ t, screen, usuario }) {
   const catalogo = useCatalogo()
 
   const [hoy] = useState(() => fechaLocal())
+  // Sube cuando Bruce registra o deshace un entreno desde el chat: se vuelve a cargar
+  const [recarga, setRecarga] = useState(0)
 
   const semana = semanaDe(offsetSemana)
 
@@ -1328,6 +1330,22 @@ export default function GymScreen({ t, screen, usuario }) {
   }
 
   const clave = (fecha, id) => `${fecha}|${id}`
+
+  useEffect(() => {
+    const recargar = () => setRecarga(n => n + 1)
+    // "Ver en Gym" desde el chat: abre ese día (ayer puede ser de la semana pasada)
+    const abrirDia = (e) => {
+      const fecha = e.detail?.fecha
+      if (!fecha || fecha > hoy) return
+      cambiarSemana(fecha < semanaDe(0)[0].fecha ? -1 : 0, fecha)
+    }
+    window.addEventListener('nf:gym-cambio', recargar)
+    window.addEventListener('nf:abrir-dia-gym', abrirDia)
+    return () => {
+      window.removeEventListener('nf:gym-cambio', recargar)
+      window.removeEventListener('nf:abrir-dia-gym', abrirDia)
+    }
+  }, [hoy])   // eslint-disable-line react-hooks/exhaustive-deps -- cambiarSemana solo usa setters
 
   // El plan que valía esa fecha: hoy y después, el actual; antes, la versión de entonces
   const planPara = (fecha) => {
@@ -1342,7 +1360,8 @@ export default function GymScreen({ t, screen, usuario }) {
   const rutinasDe = (fecha, dow) => {
     const ids = [...(planPara(fecha)?.[dow] ?? [])]
     for (const id of [...(hechasPorFecha[fecha] ?? []), ...(extrasPorFecha[fecha] ?? [])]) if (!ids.includes(id)) ids.push(id)
-    return ids.map(id => (fecha < hoy && fotos[clave(fecha, id)]) || lib[id]).filter(Boolean)
+    // fotos: días pasados y sesiones a la medida (las que registró Bruce desde el chat)
+    return ids.map(id => fotos[clave(fecha, id)] || lib[id]).filter(Boolean)
   }
 
   // La primera vez que cambia el plan, lo de antes queda como la versión del pasado
@@ -1379,7 +1398,8 @@ export default function GymScreen({ t, screen, usuario }) {
           // la rutina que contiene esos ejercicios (primero las del plan del día)
           const contiene = (r) => r && nombres.every(n => r.ejercicios.some(ex => ex.nombre === n))
           // Un día pasado se ve con la rutina tal como era; si ya se borró, queda solo para ver
-          const foto = s.fecha < hoy && s.rutina_snapshot?.ejercicios
+          // Igual una sesión a la medida (Bruce la registró desde el chat), aunque sea de hoy
+          const foto = (s.fecha < hoy || s.rutina_snapshot?.medida) && s.rutina_snapshot?.ejercicios
             ? { ...s.rutina_snapshot, id: s.rutina_ref ?? `eliminada-${s.id}`, eliminada: s.rutina_ref == null }
             : null
           const rutina = foto
@@ -1407,7 +1427,7 @@ export default function GymScreen({ t, screen, usuario }) {
       })
       .catch(() => { if (!cancelado) toast.error('No se pudieron cargar tus rutinas.') })
     return () => { cancelado = true }
-  }, [hoy])   // hoy no cambia: se fija al montar
+  }, [hoy, recarga])   // hoy no cambia: se fija al montar
 
   const recoger = (id) => {
     haptic(6)

@@ -516,6 +516,8 @@ class MensajeChat(models.Model):
     creado_en = models.DateTimeField(auto_now_add=True)
     # 👍 (1) / 👎 (-1) de la persona a una respuesta de Bruce: dice qué falla de verdad
     valoracion = models.SmallIntegerField(null=True, blank=True)
+    # Miniatura (data URL, ~360 px) de la foto que mandó la persona; la original no se guarda
+    imagen     = models.TextField(blank=True, default='')
 
     class Meta:
         ordering = ['creado_en']

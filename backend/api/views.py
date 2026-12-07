@@ -22,7 +22,8 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import calidad, catalogo, chat_plan, estadisticas, mapa, tecnica
+from . import calidad, catalogo, chat_plan, entreno_chat, estadisticas, mapa, tecnica
+from .limites import contar_uso
 from .ejercicios import resolver_catalogo
 from .rutinas import foto_rutina
 from .models import (
@@ -773,6 +774,10 @@ def registrar_sesion(request):
         defaults['rutina_snapshot'] = foto_rutina(rutina_ref)
 
     with transaction.atomic():
+        # Una sesión a la medida (la registró Bruce desde el chat) conserva su lista de ese día
+        if 'rutina_snapshot' in defaults and SesionGym.objects.filter(
+                usuario=request.user, fecha=fecha, rutina_ref=rutina_ref, rutina_snapshot__medida=True).exists():
+            del defaults['rutina_snapshot']
         # Una sesión por rutina y día: el doble entreno guarda cada una aparte
         sesion, _ = SesionGym.objects.update_or_create(
             usuario=request.user,
@@ -1129,6 +1134,50 @@ def _preparar_imagen(imagen_b64, lado_max=768):
     except Exception:
         pass
     return f'data:image/jpeg;base64,{datos}'
+
+
+MAX_FOTO_CHAT = 3_000_000   # caracteres del data URL (unos 2,2 MB); la app la manda reducida
+FOTOS_CHAT_DIA = 10
+
+_PROMPT_FOTO_CHAT = """Eres los ojos de un coach de nutrición y gym. Describe esta foto en texto para que el coach entienda qué le mandaron.
+- Si hay una lista de ejercicios (pizarra, hoja, cuaderno, pantalla, app), transcríbela COMPLETA y en orden: nombre de cada ejercicio, series, repeticiones o tiempo, peso y notas, exactamente como aparecen. No inventes lo que no se lee; marca con (?) lo dudoso.
+- Si es comida, di qué alimentos son y la porción aproximada en gramos o unidades.
+- Si es una máquina o equipo de gym, di qué es y para qué sirve.
+- Si es una etiqueta nutricional, copia los valores por porción.
+- Si es otra cosa, descríbela en una frase.
+Responde en español, en texto plano sin markdown, máximo 1200 caracteres."""
+
+
+def _leer_foto_chat(imagen, mensaje):
+    """Lo que se ve en la foto, en texto, con el modelo de visión."""
+    texto = _PROMPT_FOTO_CHAT + (f'\nLa persona escribió junto a la foto: "{mensaje[:300]}"' if mensaje else '')
+    payload = {
+        'model': settings.GROQ_MODEL,
+        'messages': [{'role': 'user', 'content': [
+            {'type': 'text', 'text': texto},
+            {'type': 'image_url', 'image_url': {'url': _preparar_imagen(imagen, lado_max=1024)}},
+        ]}],
+        'max_tokens': 1500,
+        'temperature': 0.1,
+        'reasoning_effort': 'default',
+        'reasoning_format': 'hidden',
+    }
+    leido = _THINK_RE.sub('', _groq_chat(payload, timeout=45)).replace('**', '').strip()
+    return leido[:1500] or 'No se distingue bien qué hay en la foto.'
+
+
+def _miniatura(imagen, lado=360):
+    """Copia pequeña para ver la foto en el historial del chat ('' si falla). La original no se guarda."""
+    datos = imagen.split(',', 1)[1] if imagen.startswith('data:') else imagen
+    try:
+        from PIL import Image, ImageOps
+        img = ImageOps.exif_transpose(Image.open(io.BytesIO(base64.b64decode(datos)))).convert('RGB')
+        img.thumbnail((lado, lado))
+        buf = io.BytesIO()
+        img.save(buf, 'JPEG', quality=72)
+        return 'data:image/jpeg;base64,' + base64.b64encode(buf.getvalue()).decode()
+    except Exception:
+        return ''
 
 
 def _respuesta_error_groq(e, ocupado='Bruce está atendiendo muchas fotos.'):
@@ -1594,9 +1643,25 @@ def bruce_chat(request, pk):
     except SesionChat.DoesNotExist:
         return Response(status=status.HTTP_404_NOT_FOUND)
 
-    mensaje_usuario = request.data.get('mensaje', '').strip()
-    if not mensaje_usuario:
+    mensaje_usuario = str(request.data.get('mensaje') or '').strip()[:4000]
+    imagen = request.data.get('imagen')
+    if imagen is not None and (not isinstance(imagen, str) or not imagen.startswith('data:image/') or len(imagen) > MAX_FOTO_CHAT):
+        return Response({'error': 'La foto no es válida o es muy pesada.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not mensaje_usuario and not imagen:
         return Response({'error': 'Mensaje vacío'}, status=status.HTTP_400_BAD_REQUEST)
+
+    # La foto la lee el modelo con visión y Bruce recibe lo que se ve, en texto:
+    # así sigue usando sus herramientas con el modelo de siempre
+    foto_texto, miniatura = None, ''
+    if imagen:
+        if not contar_uso(request.user, 'chat-foto', FOTOS_CHAT_DIA):
+            return Response({'error': f'Ya mandaste {FOTOS_CHAT_DIA} fotos hoy. Mañana puedes mandar más; por ahora escríbeme.'},
+                            status=status.HTTP_429_TOO_MANY_REQUESTS)
+        try:
+            foto_texto = _leer_foto_chat(imagen, mensaje_usuario)
+        except requests.RequestException as e:
+            return _respuesta_error_groq(e, 'Bruce está viendo muchas fotos. Intenta en un minuto.')
+        miniatura = _miniatura(imagen)
 
     # Contexto del día
     from datetime import timedelta
@@ -1642,6 +1707,7 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
 • Le falta por comer hoy (ya calculado; el día no ha terminado, así que NO es un déficit todavía): {max(metas['calorias'] - totales['calorias'], 0)} kcal y {max(round(metas['proteina'] - totales['proteina']), 0)} g de proteína
 • Agua: {agua_hoy} de {meta_agua} ml (le faltan {max(meta_agua - agua_hoy, 0)} ml)
 • Gym hoy: {'completó la sesión' if fue_al_gym else 'no fue'}
+• Sus rutinas: {', '.join(Rutina.objects.filter(usuario=user).values_list('nombre', flat=True)) or 'ninguna'}
 • Racha gym: {racha_gym} días | Racha registro comida: {racha_comida} días
 {calidad.texto_dia(calidad.calidad_dia(comidas, user))}
 
@@ -1668,6 +1734,12 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
                 contenido += f"\n[Olvidé: {a['texto']}]"
             elif a.get('tipo') == 'ejercicio':
                 contenido += f"\n[Le mostré la ficha de {a['nombre']}]"
+            elif a.get('tipo') == 'entreno_registrado':
+                hechos = ', '.join(e['nombre'] for e in a.get('ejercicios', []))
+                estado = 'luego lo deshizo' if a.get('deshecho') else 'quedó guardado'
+                contenido += f"\n[Registré en {a['rutina']} de {a['dia']}: {hechos}; {estado}]"
+            elif a.get('tipo') == 'foto':
+                contenido += f"\n[Mandó una foto. Lo que se ve: {a['texto']}]"
         historial_groq.append({
             'role':    'user'      if m.rol == 'user' else 'assistant',
             'content': contenido,
@@ -1709,6 +1781,8 @@ HERRAMIENTAS
 - registrar_comida / registrar_agua: cuando cuenta que ya comió o tomó algo, o pide anotarlo. Estima tú los macros con porciones reales (ej. 1 arepa mediana con queso ≈ 280 kcal y 10 g de proteína) y también fibra, azúcar añadido, sodio, grasa saturada, porciones de fruta o verdura y procesamiento. Empieza confirmando lo que anotaste con sus calorías ("Anoté 2 arepas con queso: unas 560 kcal") y, si sirve, di cuánto le queda. Anota todo lo que contó (la bebida también) y repite solo los números que mandaste a la herramienta. Nunca digas que anotaste algo sin usar la herramienta.
 - consultar_comidas / consultar_ejercicio: para días o ejercicios que no están abajo. Úsalas antes de responder; no adivines.
 - ver_plan / armar_plan / cambiar_comida: cuando pide el plan del día completo, que se lo armes o que le cambies una comida del plan. Después responde en 1 o 2 oraciones con el total y algo útil ("Listo tu plan de mañana: 2000 kcal y 158 g de proteína, todo con pollo y huevo"). NO enumeres las comidas: ya las ve en una tarjeta debajo de tu mensaje.
+- registrar_entreno: cuando cuenta (o manda en foto) los ejercicios que ya hizo hoy o ayer en una de sus rutinas, por ejemplo una terapia o clase que cambia cada vez. Pasa todos los ejercicios con series, reps y peso tal como los dijo; si no dijo series, usa 1. Si lo que dice se parece al nombre de una sola de sus rutinas ("xmove" o "la terapia" → "Terapia X-Move"), es esa: regístralo sin preguntar; solo pregunta si podría ser más de una. Un registro que deshizo antes no cambia nada: si vuelve a contar ejercicios, regístralos. Confirma en una oración ("Listo, quedó tu Terapia X-Move de hoy con 6 ejercicios") sin enumerarlos: los ve en una tarjeta. Solo cambia su rutina de base si lo pide con esas palabras.
+- Fotos: cuando el mensaje trae "[Foto que mandó…]", ese texto es lo que se ve en la foto. Si es una lista de ejercicios que hizo, regístralos; si es comida que ya se comió, anótala; si no sabes qué quiere hacer con la foto, pregúntale.
 - recordar / olvidar: guarda en una frase corta lo duradero que cuente (gustos, horarios, lesiones, equipo, metas) y olvida lo que ya no sea cierto. Confírmalo en pocas palabras.
 - Si una herramienta da error, explícalo con tus palabras y ofrece otra salida.
 
@@ -1725,14 +1799,17 @@ Bruce: "Yo de fútbol solo sé morder el balón. De lo que sí sé: te faltan 40
     # ¿Pregunta cómo se hace un ejercicio? Le llega la ficha (cuerpo, animación y
     # pasos) debajo del mensaje, y Bruce solo resalta lo más importante.
     acciones = []
-    ficha = tecnica.ejercicio_pedido(mensaje_usuario)
+    ficha = tecnica.ejercicio_pedido(mensaje_usuario) if mensaje_usuario else None
     if ficha:
         system_prompt += '\n\n' + tecnica.texto_bruce(ficha)
         acciones.append({'tipo': 'ejercicio', 'id': ficha, 'nombre': catalogo.EJERCICIOS[ficha]['nombre']})
 
     messages = [{'role': 'system', 'content': system_prompt}]
     messages += historial_groq
-    messages.append({'role': 'user', 'content': mensaje_usuario})
+    contenido_ia = mensaje_usuario
+    if foto_texto:
+        contenido_ia = f"{mensaje_usuario}\n\n[Foto que mandó; lo que se ve: {foto_texto}]".strip()
+    messages.append({'role': 'user', 'content': contenido_ia})
 
     try:
         respuesta_bruce, _ = chat_plan.conversar(user, messages, _groq_mensaje, acciones)
@@ -1746,18 +1823,46 @@ Bruce: "Yo de fútbol solo sé morder el balón. De lo que sí sé: te faltan 40
                            else 'Parcero, tuve un problema técnico. Intenta de nuevo.')
 
     # Guardar ambos mensajes
-    msg_user  = MensajeChat.objects.create(sesion=sesion, rol='user',  contenido=mensaje_usuario)
+    msg_user  = MensajeChat.objects.create(
+        sesion=sesion, rol='user', contenido=mensaje_usuario, imagen=miniatura,
+        acciones=[{'tipo': 'foto', 'texto': foto_texto}] if foto_texto else [],
+    )
     msg_bruce = MensajeChat.objects.create(sesion=sesion, rol='bruce', contenido=respuesta_bruce, acciones=acciones)
 
     # Generar título de la sesión con el primer mensaje
     if not sesion.titulo:
-        sesion.titulo = mensaje_usuario[:60]
+        sesion.titulo = mensaje_usuario[:60] or 'Foto'
         sesion.save(update_fields=['titulo'])
 
     return Response({
         'mensaje_usuario': MensajeChatSerializer(msg_user).data,
         'mensaje_bruce':   MensajeChatSerializer(msg_bruce).data,
     }, status=status.HTTP_201_CREATED)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def deshacer_entreno(request, pk):
+    """Deshace un entreno que Bruce registró desde el chat. Body: { indice }."""
+    with transaction.atomic():
+        msg = (MensajeChat.objects.select_for_update()
+               .filter(pk=pk, rol='bruce', sesion__usuario=request.user).first())
+        if msg is None:
+            return Response(status=status.HTTP_404_NOT_FOUND)
+        try:
+            indice = int(request.data.get('indice'))
+            accion = msg.acciones[indice]
+        except (TypeError, ValueError, IndexError):
+            accion = None
+        if not isinstance(accion, dict) or accion.get('tipo') != 'entreno_registrado':
+            return Response({'error': 'Esa acción no existe'}, status=status.HTTP_400_BAD_REQUEST)
+        if accion.get('deshecho'):
+            return Response({'ok': True})
+        if not entreno_chat.deshacer(request.user, accion):
+            return Response({'error': 'Ese entreno ya no está; quizá lo cambiaste en Gym.'}, status=status.HTTP_409_CONFLICT)
+        accion['deshecho'] = True
+        msg.save(update_fields=['acciones'])
+    return Response({'ok': True})
 
 
 @api_view(['GET'])
