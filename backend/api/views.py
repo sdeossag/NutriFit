@@ -142,7 +142,13 @@ def _groq_post(payload, timeout, eleccion=False):
     espera y reintenta; si sigue lleno, prueba con el modelo pequeño, que tiene su
     propia cuota. Así la persona recibe una respuesta en vez de "problema técnico"."""
     headers = {'Authorization': f'Bearer {settings.GROQ_API_KEY}', 'Content-Type': 'application/json'}
-    resp = requests.post(GROQ_URL, headers=headers, json=_adaptar_payload(payload), timeout=timeout)
+    try:
+        resp = requests.post(GROQ_URL, headers=headers, json=_adaptar_payload(payload), timeout=timeout)
+    except requests.ConnectionError as e:
+        # Groq a veces corta la conexión (reset): un segundo intento casi siempre pasa
+        logger.warning('groq_conexion_reintento: %s', str(e)[:150])
+        time.sleep(1)
+        resp = requests.post(GROQ_URL, headers=headers, json=_adaptar_payload(payload), timeout=timeout)
     if resp.status_code == 429:
         try:
             espera = float(resp.headers.get('retry-after', 3))
@@ -175,7 +181,7 @@ def _groq_chat(payload, timeout=30):
     return (choice['message'].get('content') or '').strip()
 
 
-def _groq_mensaje(payload, timeout=25):
+def _groq_mensaje(payload, timeout=45):
     """Como _groq_chat pero devuelve el mensaje entero (con tool_calls si los hay)."""
     return _groq_post(payload, timeout)
 
@@ -1818,9 +1824,17 @@ Bruce: "Yo de fútbol solo sé morder el balón. De lo que sí sé: te faltan 40
         if not respuesta_bruce:
             respuesta_bruce = chat_plan.resumen(acciones) if acciones else 'Parcero, me quedé en blanco. Pregúntame otra vez.'
     except Exception as e:
-        logger.warning('bruce_chat_fail: %s', str(e)[:200])
-        respuesta_bruce = (chat_plan.resumen(acciones) if acciones
-                           else 'Parcero, tuve un problema técnico. Intenta de nuevo.')
+        respuesta = getattr(e, 'response', None)
+        detalle = respuesta.text[:300] if respuesta is not None else ''
+        logger.warning('bruce_chat_fail: %s %s', str(e)[:200], detalle)
+        if acciones:
+            respuesta_bruce = chat_plan.resumen(acciones)
+        elif getattr(respuesta, 'status_code', None) == 429:
+            respuesta_bruce = 'Parcero, estoy atendiendo a mucha gente. Dame un minuto y me lo vuelves a mandar.'
+        elif isinstance(e, requests.Timeout):
+            respuesta_bruce = 'Parcero, me demoré demasiado pensando. Mándamelo otra vez, porfa.'
+        else:
+            respuesta_bruce = 'Parcero, tuve un problema técnico. Intenta de nuevo.'
 
     # Guardar ambos mensajes
     msg_user  = MensajeChat.objects.create(
