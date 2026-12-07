@@ -328,9 +328,13 @@ def resumen(acciones):
         elif a['tipo'] == 'ejercicio':
             partes.append(f"Mira abajo cómo se hace {a['nombre']}: los pasos, los errores comunes y los músculos.")
         elif a['tipo'] == 'entreno_registrado':
-            partes.append(f"Listo, quedó en {a['rutina']} de {a['dia']}: {len(a['ejercicios'])} ejercicios.")
+            partes.append(f"Listo, parcero: quedó tu {a['rutina']} de {a['dia']} con {len(a['ejercicios'])} {'ejercicio' if len(a['ejercicios']) == 1 else 'ejercicios'}. "
+                          'Míralos abajo; si algo quedó mal, lo corriges en Gym o le das Deshacer.')
     plan = any(a['tipo'] in ('comida_cambiada', 'plan_armado') for a in acciones)
     return ' '.join(partes) + (' Míralo abajo.' if plan else '')
+
+
+RESPUESTA_DIRECTA = {'entreno_registrado'}
 
 
 def conversar(user, messages, llamar, acciones=None):
@@ -338,26 +342,42 @@ def conversar(user, messages, llamar, acciones=None):
     `llamar(payload)` devuelve el mensaje crudo de la IA. Devuelve (texto, acciones)."""
     acciones = [] if acciones is None else acciones  # se llena aunque luego falle la IA
     for _ in range(4):
-        mensaje = llamar({
+        payload = {
             'model': settings.GROQ_MODEL_TEXTO,
             'messages': messages,
             'tools': HERRAMIENTAS,
             'tool_choice': 'auto',
-            'max_tokens': 1500,
+            'max_tokens': 2500,
             'temperature': 0.7,
             'reasoning_effort': 'low',
-        })
+        }
+        try:
+            mensaje = llamar(payload)
+        except requests.HTTPError as e:
+            # Groq rechaza (400) una llamada a herramienta mal armada; un segundo intento,
+            # más frío, casi siempre sale bien
+            if getattr(e.response, 'status_code', None) != 400:
+                raise
+            logger.warning('chat_tool_reintento: %s', e.response.text[:300])
+            mensaje = llamar({**payload, 'temperature': 0.2})
         llamadas = mensaje.get('tool_calls') or []
         if not llamadas:
             return (mensaje.get('content') or '').strip(), acciones
         messages = messages + [{'role': 'assistant', 'content': mensaje.get('content') or '', 'tool_calls': llamadas}]
+        nuevas = []
         for ll in llamadas:
             try:
                 args = json.loads(ll['function'].get('arguments') or '{}')
             except (json.JSONDecodeError, TypeError):
                 args = {}
             resultado, accion = ejecutar(user, ll['function'].get('name'), args)
+            nuevas.append(accion)
             if accion:
                 acciones.append(accion)
             messages.append({'role': 'tool', 'tool_call_id': ll['id'], 'content': json.dumps(resultado, ensure_ascii=False)})
+        # Un entreno registrado ya se ve en su tarjeta: la confirmación sale sin otra
+        # llamada a la IA (cada vuelta gasta miles de tokens del límite por minuto)
+        if nuevas and all(a and a['tipo'] in RESPUESTA_DIRECTA for a in nuevas):
+            texto = (mensaje.get('content') or '').strip()
+            return texto or resumen(nuevas), acciones
     return resumen(acciones) if acciones else 'Listo.', acciones

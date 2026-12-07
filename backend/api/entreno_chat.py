@@ -28,12 +28,15 @@ HERRAMIENTA = {'type': 'function', 'function': {
         'dia': {'type': 'string', 'enum': ['hoy', 'ayer']},
         'ejercicios': {'type': 'array', 'items': {'type': 'object', 'properties': {
             'nombre': {'type': 'string'},
-            'series': {'type': 'integer'},
-            'reps': {'type': 'string', 'description': 'Repeticiones o tiempo, ej. "12", "10-12", "30 s".'},
-            'peso_kg': {'type': 'number', 'description': 'Kilos si los dijo; omítelo si fue sin peso.'},
-            'notas': {'type': 'string', 'description': 'Detalle útil que dijo (banda roja, cada pierna…). Vacío si no.'},
+            # Tipos amplios a propósito: Groq rechaza la llamada entera si un valor no cuadra
+            # (un peso null, series "3"); aquí se limpian igual
+            'series': {'type': ['integer', 'string', 'null'], 'description': 'Número de series; 1 si no lo dijo.'},
+            'reps': {'type': ['string', 'integer', 'null'], 'description': 'Repeticiones o tiempo, ej. "12", "10-12", "30 s". Vacío si no lo dijo.'},
+            'peso_kg': {'type': ['number', 'string', 'null'], 'description': ('Kilos de ESE ejercicio. Si lo dijo en kg, déjalo igual (35 kg = 35). Solo si lo dijo en libras (lb), '
+                                                                             'conviértelo: 1 lb = 0,4536 kg (35 lb = 15,9). null si fue sin peso.')},
+            'notas': {'type': ['string', 'null'], 'description': 'Detalle útil que dijo (banda roja, velocidad, cada pierna…).'},
         }, 'required': ['nombre']}},
-        'actualizar_base': {'type': 'boolean', 'description': 'true SOLO si pidió explícitamente dejar esta lista como su rutina de base.'},
+        'actualizar_base': {'type': ['boolean', 'null'], 'description': 'true SOLO si pidió explícitamente dejar esta lista como su rutina de base.'},
     }, 'required': ['rutina', 'dia', 'ejercicios']},
 }}
 

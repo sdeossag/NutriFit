@@ -2419,3 +2419,45 @@ class FotoChatTests(Base):
     def test_rechaza_lo_que_no_es_imagen(self):
         r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'imagen': 'javascript:alert(1)'}, format='json')
         self.assertEqual(r.status_code, 400)
+
+
+class ChatRobustoTests(Base):
+    """Bruce no se cae con un mensaje largo: reintenta si Groq rechaza la herramienta y explica el límite."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import SesionChat
+        self.chat = SesionChat.objects.create(usuario=self.user)
+        self.rutina = Rutina.objects.create(usuario=self.user, nombre='Terapia X-Move', ejercicios=[])
+
+    @staticmethod
+    def error_http(codigo):
+        import requests
+        r = requests.Response()
+        r.status_code = codigo
+        r._content = b'{"error": {"code": "tool_use_failed"}}'
+        return requests.HTTPError(response=r)
+
+    def test_reintenta_si_groq_rechaza_la_herramienta(self):
+        llamada = ChatPlanTests.herramienta(None, 'registrar_entreno', {
+            'rutina': 'x move', 'dia': 'hoy',
+            'ejercicios': [{'nombre': 'Extensión de cuádriceps', 'series': '3', 'peso_kg': None, 'reps': None}],
+        })
+        respuestas = iter([self.error_http(400), llamada])   # registrado: sin segunda llamada
+
+        def ia(payload):
+            r = next(respuestas)
+            if isinstance(r, Exception):
+                raise r
+            return r
+
+        with en(HOY), mock.patch('api.views._groq_mensaje', side_effect=ia):
+            r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'mensaje': 'hoy en x move hice…'}, format='json')
+        self.assertTrue(r.data['mensaje_bruce']['contenido'].startswith('Listo, parcero: quedó tu Terapia X-Move de hoy con 1 ejercicio.'))
+        log = SesionGym.objects.get(rutina_ref=self.rutina).ejercicios.get()
+        self.assertEqual((log.series, log.peso_kg, log.reps), (3, None, '—'))
+
+    def test_limite_de_groq_da_un_mensaje_claro(self):
+        with en(HOY), mock.patch('api.views._groq_mensaje', side_effect=self.error_http(429)):
+            r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'mensaje': 'hola'}, format='json')
+        self.assertIn('Dame un minuto', r.data['mensaje_bruce']['contenido'])
