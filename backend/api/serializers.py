@@ -364,7 +364,17 @@ class AlimentoAlacenaSerializer(serializers.ModelSerializer):
 class MensajeChatSerializer(serializers.ModelSerializer):
     class Meta:
         model  = MensajeChat
-        fields = ['id', 'rol', 'contenido', 'acciones', 'creado_en', 'valoracion']
+        fields = ['id', 'rol', 'contenido', 'acciones', 'creado_en', 'valoracion', 'imagen']
+
+    def to_representation(self, instancia):
+        datos = super().to_representation(instancia)
+        # Lo guardado para deshacer un entreno se queda en el servidor
+        datos['acciones'] = [
+            {k: v for k, v in a.items() if k not in ('antes', 'antes_base')}
+            if isinstance(a, dict) and a.get('tipo') == 'entreno_registrado' else a
+            for a in (datos.get('acciones') or [])
+        ]
+        return datos
 
 class SesionChatSerializer(serializers.ModelSerializer):
     mensajes = MensajeChatSerializer(many=True, read_only=True)

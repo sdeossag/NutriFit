@@ -16,7 +16,7 @@ from django.utils import timezone
 from . import plan as plan_mod
 from django.db.models import Sum
 
-from . import calidad, estadisticas
+from . import calidad, entreno_chat, estadisticas
 from .models import CAMPOS_CALIDAD, Comida, EjercicioLog, MemoriaBruce, PlanDia, RegistroAgua
 
 logger = logging.getLogger(__name__)
@@ -108,6 +108,7 @@ HERRAMIENTAS = [
             'id': {'type': 'integer', 'description': 'El número del recuerdo en "LO QUE RECUERDAS".'},
         }, 'required': ['id']},
     }},
+    entreno_chat.HERRAMIENTA,
 ]
 
 
@@ -134,6 +135,8 @@ def ejecutar(user, nombre, args):
         return _recordar(user, args)
     if nombre == 'olvidar':
         return _olvidar(user, args)
+    if nombre == 'registrar_entreno':
+        return entreno_chat.registrar(user, args)
     dia = 'manana' if args.get('dia') == 'manana' else 'hoy'
     fecha = _fecha(dia)
     pedido = str(args.get('pedido') or '').strip()[:200] or None
@@ -324,6 +327,8 @@ def resumen(acciones):
             partes.append(f"Listo el plan de {dia}: {len(a['comidas'])} comidas, {round(a['calorias'])} kcal en total.")
         elif a['tipo'] == 'ejercicio':
             partes.append(f"Mira abajo cómo se hace {a['nombre']}: los pasos, los errores comunes y los músculos.")
+        elif a['tipo'] == 'entreno_registrado':
+            partes.append(f"Listo, quedó en {a['rutina']} de {a['dia']}: {len(a['ejercicios'])} ejercicios.")
     plan = any(a['tipo'] in ('comida_cambiada', 'plan_armado') for a in acciones)
     return ' '.join(partes) + (' Míralo abajo.' if plan else '')
 

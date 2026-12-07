@@ -153,6 +153,7 @@ export default function App() {
       setPerfilAbierto(false)
       setScreen(PANTALLA[destino])
       if (destino === 'plan') setTimeout(() => window.dispatchEvent(new CustomEvent('nf:abrir-plan', { detail: { dia } })), 350)
+      if (destino === 'gym' && dia) window.dispatchEvent(new CustomEvent('nf:abrir-dia-gym', { detail: { fecha: dia } }))
       if (destino === 'amigos') { pedirSeccion('amigos'); window.dispatchEvent(new Event('nf:abrir-amigos')) }
     }
     const url = new URL(window.location.href)

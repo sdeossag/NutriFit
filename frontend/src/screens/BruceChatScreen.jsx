@@ -2,12 +2,14 @@ import { useState, useEffect, useRef } from 'react'
 import {
   IconArrowUp, IconChevronLeft, IconTrash, IconEdit, IconChevronRight, IconArrowBackUp, IconToolsKitchen2,
   IconThumbUp, IconThumbUpFilled, IconThumbDown, IconThumbDownFilled, IconBrain, IconDroplet, IconCheck, IconBarbell,
+  IconPhoto, IconX,
 } from '@tabler/icons-react'
 import {
   getSesionesChatBruce, crearSesionChat, getSesionChat,
   eliminarSesionChat, enviarMensajeBruce, deshacerComidaPlan, valorarMensajeBruce, borrarMemoriaBruce,
-  eliminarComida, eliminarAgua,
+  eliminarComida, eliminarAgua, deshacerEntrenoBruce,
 } from '../api'
+import { fotoABase64 } from '../lib/imagen'
 import { toast } from '../lib/toast'
 import { haptic } from '../lib/motion'
 import { FichaSheet } from '../components/Ficha'
@@ -57,6 +59,65 @@ function Avatar({ size = 28 }) {
 // ── Lo que Bruce hizo en el plan ─────────────────────────────────────────
 const MOMENTO = { desayuno: 'Desayuno', almuerzo: 'Almuerzo', merienda: 'Merienda', cena: 'Cena' }
 const verPlan = (dia) => window.dispatchEvent(new CustomEvent('nf:navegar', { detail: { destino: 'plan', dia } }))
+const verGym = (fecha) => window.dispatchEvent(new CustomEvent('nf:navegar', { detail: { destino: 'gym', dia: fecha } }))
+// Gym vuelve a cargar lo del día cuando Bruce registra (o deshace) un entreno
+const avisarGym = () => window.dispatchEvent(new Event('nf:gym-cambio'))
+
+const textoSerie = (e) => {
+  const reps = /^\d+(-\d+)?$/.test(e.reps ?? '') ? `${e.reps} reps` : e.reps
+  const partes = [e.series > 1 ? `${e.series}×${e.reps}` : reps]
+  if (e.peso_kg) partes.push(`${String(e.peso_kg).replace('.', ',')} kg`)
+  return partes.filter(p => p && p !== '—').join(' · ')
+}
+
+// Entreno que Bruce registró en Gym desde el chat: se ve, se abre en Gym y se deshace
+function EntrenoAccion({ accion, msgId, indice }) {
+  const [estado, setEstado] = useState(accion.deshecho ? 'deshecho' : 'hecho')   // hecho | deshaciendo | deshecho
+  const deshecho = estado === 'deshecho'
+  const dia = accion.dia === 'ayer' ? 'ayer' : 'hoy'
+
+  const deshacer = async () => {
+    setEstado('deshaciendo')
+    try {
+      await deshacerEntrenoBruce(msgId, indice)
+      haptic(15)
+      setEstado('deshecho')
+      avisarGym()
+    } catch (e) {
+      setEstado('hecho')
+      toast.error(e.mensaje || 'No se pudo deshacer')
+    }
+  }
+
+  return (
+    <div style={{
+      marginTop: '6px', marginLeft: '36px', borderRadius: '18px', padding: '12px 14px',
+      background: 'var(--surface-2)', boxShadow: 'inset 0 0 0 0.5px var(--separator)',
+    }}>
+      <p className='nf-caption' style={{ display: 'flex', alignItems: 'center', gap: '5px', color: accion.color || 'var(--green)', fontWeight: 600, marginBottom: '6px' }}>
+        <span aria-hidden='true'>{accion.emoji}</span>
+        {accion.rutina} · {dia}{accion.base && !deshecho ? ' · también tu rutina de base' : ''}
+      </p>
+      <ul style={{ listStyle: 'none', margin: 0, padding: 0, transition: 'opacity 200ms var(--ease-out)', opacity: deshecho ? 0.55 : 1 }}>
+        {accion.ejercicios.map(e => (
+          <li key={e.nombre} className='nf-footnote nf-num' style={{ display: 'flex', gap: '8px', padding: '2px 0' }}>
+            <span style={{ flex: 1, minWidth: 0, color: 'var(--label)', textDecoration: deshecho ? 'line-through' : 'none' }}>{e.nombre}</span>
+            <span style={{ flexShrink: 0, color: 'var(--label-2)' }}>{textoSerie(e)}</span>
+          </li>
+        ))}
+      </ul>
+      {deshecho && <p className='nf-caption' style={{ marginTop: '4px' }}>Deshecho: Gym quedó como estaba.</p>}
+      <div style={{ display: 'flex', gap: '8px', marginTop: '10px' }}>
+        {!deshecho && <button onClick={() => verGym(accion.fecha)} className='nf-btn nf-btn--tinted nf-btn--sm'>Ver en Gym</button>}
+        {!deshecho && typeof msgId === 'number' && (
+          <button onClick={deshacer} disabled={estado === 'deshaciendo'} className='nf-btn nf-btn--plain nf-btn--sm' style={{ gap: '4px' }}>
+            <IconArrowBackUp size={16} /> {estado === 'deshaciendo' ? 'Deshaciendo…' : 'Deshacer'}
+          </button>
+        )}
+      </div>
+    </div>
+  )
+}
 
 // Lo que Bruce guardó (u olvidó) de la persona: discreto, con la opción de olvidarlo
 function Recuerdo({ accion }) {
@@ -291,17 +352,26 @@ function Mensaje({ msg, agrupado, animar, sexo }) {
         borderRadius: '20px',
         borderBottomLeftRadius: esBruce ? '6px' : '20px',
         borderBottomRightRadius: esBruce ? '20px' : '6px',
-        padding: '9px 14px',
+        padding: msg.imagen ? '4px 4px 9px' : '9px 14px',
         maxWidth: '100%',
         userSelect: 'text',
       }}>
-        <p style={{ fontSize: '16px', lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>
-          {msg.contenido}
-        </p>
+        {msg.imagen && (
+          <img
+            src={msg.imagen} alt='Foto que le mandaste a Bruce'
+            style={{ display: 'block', width: '220px', maxWidth: '100%', borderRadius: '16px', marginBottom: msg.contenido ? '6px' : '2px' }}
+          />
+        )}
+        {msg.contenido && (
+          <p style={{ fontSize: '16px', lineHeight: 1.4, whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', padding: msg.imagen ? '0 10px' : 0 }}>
+            {msg.contenido}
+          </p>
+        )}
         <p className='nf-num' style={{
           fontSize: '11px', marginTop: '3px',
           color: esBruce ? 'var(--label-3)' : 'rgba(4,33,15,0.55)',
           textAlign: esBruce ? 'left' : 'right',
+          padding: msg.imagen ? '0 10px' : 0,
         }}>
           {new Date(msg.creado_en).toLocaleTimeString('es-CO', { hour: '2-digit', minute: '2-digit' })}
         </p>
@@ -311,7 +381,8 @@ function Mensaje({ msg, agrupado, animar, sexo }) {
       a.tipo?.startsWith('memoria') ? <Recuerdo key={i} accion={a} />
         : a.tipo?.endsWith('_registrada') ? <Registro key={i} accion={a} />
           : a.tipo === 'ejercicio' ? <FichaAccion key={i} accion={a} sexo={sexo} />
-            : <Accion key={i} accion={a} />
+            : a.tipo === 'entreno_registrado' ? <EntrenoAccion key={i} accion={a} msgId={msg.id} indice={i} />
+              : <Accion key={i} accion={a} />
     ))}
     {esBruce && <Valorar msg={msg} />}
     </div>
@@ -427,6 +498,9 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
   const [enviando,  setEnviando]  = useState(false)
   const [cargando,  setCargando]  = useState(true)
   const [pose,      setPose]      = useState('normal')
+  const [foto,      setFoto]      = useState(null)   // data URL reducida, lista para enviar
+  const [leyendo,   setLeyendo]   = useState(false)
+  const archivoRef = useRef(null)
   const listaRef   = useRef(null)
   const inputRef   = useRef(null)
   const primerScroll = useRef(true)
@@ -456,37 +530,58 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
     el.style.height = Math.min(el.scrollHeight, 132) + 'px'
   }
 
+  const elegirFoto = async (e) => {
+    const archivo = e.target.files?.[0]
+    e.target.value = ''   // elegir la misma foto otra vez también dispara el cambio
+    if (!archivo) return
+    setLeyendo(true)
+    try {
+      // 1280 px bastan para leer una pizarra o una hoja y la subida queda en unos cientos de KB
+      setFoto(`data:image/jpeg;base64,${await fotoABase64(archivo, 1280)}`)
+      haptic(6)
+    } catch {
+      toast.error('No se pudo abrir esa foto')
+    } finally {
+      setLeyendo(false)
+      inputRef.current?.focus()
+    }
+  }
+
   const enviar = async () => {
-    if (!input.trim() || enviando) return
+    if ((!input.trim() && !foto) || enviando) return
     const texto = input.trim()
+    const imagen = foto
     setInput('')
+    setFoto(null)
     if (inputRef.current) inputRef.current.style.height = 'auto'
     setEnviando(true)
 
     // Mensaje optimista
     // _nuevo: solo los mensajes de esta sesión entran con animación
-    const msgTemp = { id: `tmp-${Date.now()}`, rol: 'user', contenido: texto, creado_en: new Date().toISOString(), _nuevo: true }
+    const msgTemp = { id: `tmp-${Date.now()}`, rol: 'user', contenido: texto, imagen, creado_en: new Date().toISOString(), _nuevo: true }
     setMensajes(prev => [...prev, msgTemp])
 
     try {
-      const data = await enviarMensajeBruce(sesionId, texto)
+      const data = await enviarMensajeBruce(sesionId, texto, imagen)
       setMensajes(prev => [
         ...prev.filter(m => m.id !== msgTemp.id),
         { ...data.mensaje_usuario, _key: msgTemp.id, _nuevo: true },   // misma key: la burbuja no se vuelve a animar
         { ...data.mensaje_bruce, _nuevo: true },
       ])
       setPose(getPose(data.mensaje_bruce.contenido))
-    } catch {
+      if ((data.mensaje_bruce.acciones ?? []).some(a => a.tipo === 'entreno_registrado')) avisarGym()
+    } catch (e) {
       setMensajes(prev => prev.filter(m => m.id !== msgTemp.id))
-      setInput(texto)   // no perder lo que el usuario escribió
-      toast.error('No se pudo enviar. Intenta de nuevo.')
+      setInput(texto)   // no perder lo que el usuario escribió (ni la foto)
+      setFoto(imagen)
+      toast.error(e?.mensaje || 'No se pudo enviar. Intenta de nuevo.')
     } finally {
       setEnviando(false)
       inputRef.current?.focus()
     }
   }
 
-  const puedeEnviar = input.trim() && !enviando
+  const puedeEnviar = (input.trim() || foto) && !enviando && !leyendo
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%', position: 'relative' }}>
@@ -533,7 +628,7 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
               background: BURBUJA_BRUCE, borderRadius: '20px', padding: '12px 16px', maxWidth: '300px',
             }}>
               <p style={{ fontSize: '16px', lineHeight: 1.45 }}>
-                Qué más parcero, soy Bruce. Pregúntame lo que quieras: nutrición, gym, calorías de algún alimento, o cómo vas hoy. También puedo armarte el plan de comidas o cambiarte una comida.
+                Qué más parcero, soy Bruce. Pregúntame lo que quieras: nutrición, gym, calorías de algún alimento, o cómo vas hoy. También te armo el plan de comidas, anoto lo que hiciste en una sesión (como tu terapia) y puedes mandarme fotos.
               </p>
             </div>
           </div>
@@ -553,12 +648,39 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
         flexShrink: 0,
         transition: 'padding-bottom 280ms var(--ease-out)',
       }}>
+        {foto && (
+          <div className='nf-reveal' style={{ position: 'relative', width: '72px', marginBottom: '8px' }}>
+            <img src={foto} alt='Foto lista para enviar' style={{ width: '72px', height: '72px', objectFit: 'cover', borderRadius: '14px', display: 'block' }} />
+            <button
+              onClick={() => setFoto(null)}
+              aria-label='Quitar la foto'
+              className='nf-toque-44'
+              style={{
+                position: 'absolute', top: '-6px', right: '-6px', width: '24px', height: '24px', borderRadius: '50%',
+                background: 'var(--surface-3, #3a3a3c)', color: 'var(--label)', boxShadow: '0 0 0 2px var(--bg)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+            >
+              <IconX size={14} strokeWidth={2.6} />
+            </button>
+          </div>
+        )}
+        <input ref={archivoRef} type='file' accept='image/*' onChange={elegirFoto} hidden />
         <div style={{
-          display: 'flex', gap: '8px', alignItems: 'flex-end',
+          display: 'flex', gap: '4px', alignItems: 'flex-end',
           background: 'var(--surface-2)', borderRadius: '22px',
           boxShadow: 'inset 0 0 0 0.5px var(--separator)',
-          padding: '4px 4px 4px 16px',
+          padding: '4px',
         }}>
+          <button
+            onClick={() => archivoRef.current?.click()}
+            disabled={enviando || leyendo}
+            aria-label='Mandar una foto'
+            className='nf-icon-btn nf-icon-btn--sm'
+            style={{ color: foto ? 'var(--green)' : 'var(--label-2)', flexShrink: 0 }}
+          >
+            <IconPhoto size={22} />
+          </button>
           <textarea
             ref={inputRef}
             value={input}
@@ -567,7 +689,7 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
               // En teclado físico Enter envía; Shift+Enter hace salto de línea
               if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); enviar() }
             }}
-            placeholder='Pregúntale algo a Bruce…'
+            placeholder={foto ? 'Cuéntale qué es (opcional)…' : 'Pregúntale algo a Bruce…'}
             aria-label='Mensaje para Bruce'
             enterKeyHint='send'
             rows={1}
