@@ -1673,7 +1673,11 @@ export default function GymScreen({ t, screen, usuario }) {
           const ex = rutina.ejercicios.find((e, i) => uidDe(e, i) === uid)
           if (!ex) continue
           activo = true
-          entradas.push({ nombre: ex.nombre, ...enlaceDe(catalogo, biblioteca, ex.nombre), series: logData[k]?.[uid]?.series?.length || ex.series })
+          // Lo que registró Bruce trae su enlace o sus músculos; lo demás se busca por nombre
+          const enlace = ex.catalogo || ex.musculos?.primarios?.length
+            ? { enlace: ex.catalogo || '', propios: ex.musculos ?? null }
+            : enlaceDe(catalogo, biblioteca, ex.nombre)
+          entradas.push({ nombre: ex.nombre, ...enlace, series: logData[k]?.[uid]?.series?.length || ex.series })
         }
       }
       if (activo) diasActivos++

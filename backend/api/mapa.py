@@ -7,7 +7,7 @@ la misma cuenta en lib/catalogo.js (seriesPorMusculo) para pintar al instante
 lo que se va marcando; si cambia la regla, cambia en los dos lados.
 
 Los músculos de cada registro salen del catálogo (EjercicioLog.catalogo) o, si
-es un ejercicio propio, de los que tiene en la biblioteca de la persona.
+es un ejercicio propio, de los que tiene el registro (Bruce) o la biblioteca de la persona.
 """
 from collections import defaultdict
 
@@ -25,12 +25,12 @@ def series_por_musculo(user, desde, hasta):
     """{'musculos': {clave: series}, 'cardio': sesiones de cardio} entre dos fechas (incluidas)."""
     logs = (EjercicioLog.objects
             .filter(sesion__usuario=user, sesion__fecha__range=[desde, hasta])
-            .only('nombre', 'catalogo', 'series', 'series_detalle'))
+            .only('nombre', 'catalogo', 'musculos', 'series', 'series_detalle'))
     propios = None   # la biblioteca solo se lee si hay registros sin enlace
     totales, cardio = defaultdict(float), 0
     for log in logs:
-        enlace, musculos = log.catalogo, None
-        if not enlace:
+        enlace, musculos = log.catalogo, log.musculos or None
+        if not enlace and not musculos:
             if propios is None:
                 propios = {e.nombre.lower(): e for e in
                            EjercicioPersonalizado.objects.filter(usuario=user).only('nombre', 'catalogo', 'musculos')}

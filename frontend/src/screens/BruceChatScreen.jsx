@@ -2,12 +2,12 @@ import { useState, useEffect, useRef } from 'react'
 import {
   IconArrowUp, IconChevronLeft, IconTrash, IconEdit, IconChevronRight, IconArrowBackUp, IconToolsKitchen2,
   IconThumbUp, IconThumbUpFilled, IconThumbDown, IconThumbDownFilled, IconBrain, IconDroplet, IconCheck, IconBarbell,
-  IconPhoto, IconX,
+  IconPhoto, IconX, IconCopy, IconRefresh, IconPlayerStopFilled,
 } from '@tabler/icons-react'
 import {
   getSesionesChatBruce, crearSesionChat, getSesionChat,
   eliminarSesionChat, enviarMensajeBruce, deshacerComidaPlan, valorarMensajeBruce, borrarMemoriaBruce,
-  eliminarComida, eliminarAgua, deshacerEntrenoBruce,
+  eliminarComida, eliminarAgua, deshacerEntrenoBruce, reintentarBruce, detenerBruce,
 } from '../api'
 import { fotoABase64 } from '../lib/imagen'
 import { toast } from '../lib/toast'
@@ -319,15 +319,78 @@ function Valorar({ msg }) {
   }
 
   return (
-    <div style={{ display: 'flex', gap: '2px', marginLeft: '32px', marginTop: '2px' }}>
+    <>
       {boton(1, IconThumbUp, IconThumbUpFilled, 'Buena respuesta', 'var(--green)')}
       {boton(-1, IconThumbDown, IconThumbDownFilled, 'Mala respuesta', 'var(--orange)')}
+    </>
+  )
+}
+
+// Lo mismo que el servidor: reintentar no puede repetir algo que ya cambió en la app
+const dejoCambios = (msg) => (msg.acciones ?? []).some(a => a.tipo !== 'ejercicio' && !a.deshecho)
+
+// El portapapeles moderno; si el navegador no lo deja (permisos, PWA vieja), el método clásico
+async function copiarTexto(texto) {
+  try {
+    await navigator.clipboard.writeText(texto)
+  } catch {
+    const area = document.createElement('textarea')
+    area.value = texto
+    area.setAttribute('readonly', '')
+    area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;'
+    document.body.appendChild(area)
+    area.select()
+    const ok = document.execCommand('copy')
+    area.remove()
+    if (!ok) throw new Error('copiar')
+  }
+}
+
+function Copiar({ texto }) {
+  const [copiado, setCopiado] = useState(false)
+  const timer = useRef(null)
+  useEffect(() => () => clearTimeout(timer.current), [])
+  if (!texto) return null
+  const copiar = () => {
+    copiarTexto(texto)
+      .then(() => {
+        haptic(6)
+        setCopiado(true)
+        clearTimeout(timer.current)
+        timer.current = setTimeout(() => setCopiado(false), 1500)
+      })
+      .catch(() => toast.error('No se pudo copiar'))
+  }
+  return (
+    <button
+      onClick={copiar}
+      aria-label={copiado ? 'Copiado' : 'Copiar mensaje'}
+      className='nf-icon-btn nf-icon-btn--sm'
+      style={{ color: copiado ? 'var(--green)' : 'var(--label-4)', transition: 'color 150ms ease' }}
+    >
+      {copiado ? <IconCheck size={16} /> : <IconCopy size={16} />}
+    </button>
+  )
+}
+
+// Debajo de cada respuesta: copiar, otra respuesta (solo la última) y 👍/👎
+function Herramientas({ msg, onReintentar }) {
+  if (typeof msg.id !== 'number') return null
+  return (
+    <div style={{ display: 'flex', gap: '2px', marginLeft: '32px', marginTop: '2px' }}>
+      <Copiar texto={msg.contenido} />
+      {onReintentar && !dejoCambios(msg) && (
+        <button onClick={onReintentar} aria-label='Otra respuesta' className='nf-icon-btn nf-icon-btn--sm' style={{ color: 'var(--label-4)' }}>
+          <IconRefresh size={16} />
+        </button>
+      )}
+      <Valorar msg={msg} />
     </div>
   )
 }
 
 // ── Burbuja ───────────────────────────────────────────────────────────────
-function Mensaje({ msg, agrupado, animar, sexo }) {
+function Mensaje({ msg, agrupado, animar, sexo, onReintentar }) {
   const esBruce = msg.rol === 'bruce'
   return (
     <div
@@ -384,7 +447,17 @@ function Mensaje({ msg, agrupado, animar, sexo }) {
             : a.tipo === 'entreno_registrado' ? <EntrenoAccion key={i} accion={a} msgId={msg.id} indice={i} />
               : <Accion key={i} accion={a} />
     ))}
-    {esBruce && <Valorar msg={msg} />}
+    {esBruce && <Herramientas msg={msg} onReintentar={onReintentar} />}
+    {!esBruce && msg.detenido && (
+      <div className='nf-reveal' style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: '10px', marginTop: '4px' }}>
+        <span className='nf-caption'>Detenido</span>
+        {onReintentar && (
+          <button onClick={onReintentar} className='nf-btn nf-btn--plain' style={{ fontSize: '13px', fontWeight: 600, gap: '4px', padding: 0, minHeight: '32px' }}>
+            <IconRefresh size={15} strokeWidth={2.2} /> Volver a mandar
+          </button>
+        )}
+      </div>
+    )}
     </div>
   )
 }
@@ -492,6 +565,11 @@ function ListaSesiones({ sesiones, onSeleccionar, onNueva, onEliminar, cargando,
 }
 
 // ── Conversación ──────────────────────────────────────────────────────────
+let temporales = 0
+const mensajeTemporal = (contenido, imagen) => ({
+  id: `tmp-${++temporales}`, rol: 'user', contenido, imagen, creado_en: new Date().toISOString(), _nuevo: true,
+})
+
 function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
   const [mensajes,  setMensajes]  = useState([])
   const [input,     setInput]     = useState('')
@@ -504,6 +582,7 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
   const listaRef   = useRef(null)
   const inputRef   = useRef(null)
   const primerScroll = useRef(true)
+  const controlRef = useRef(null)   // la espera en curso; parar la cancela
 
   const esNoche = esDeNoche()
   const imagenBruce = esNoche ? POSES.batman : POSES[pose]
@@ -558,26 +637,89 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
 
     // Mensaje optimista
     // _nuevo: solo los mensajes de esta sesión entran con animación
-    const msgTemp = { id: `tmp-${Date.now()}`, rol: 'user', contenido: texto, imagen, creado_en: new Date().toISOString(), _nuevo: true }
+    const msgTemp = mensajeTemporal(texto, imagen)
     setMensajes(prev => [...prev, msgTemp])
 
+    const control = new AbortController()
+    controlRef.current = control
     try {
-      const data = await enviarMensajeBruce(sesionId, texto, imagen)
-      setMensajes(prev => [
-        ...prev.filter(m => m.id !== msgTemp.id),
-        { ...data.mensaje_usuario, _key: msgTemp.id, _nuevo: true },   // misma key: la burbuja no se vuelve a animar
-        { ...data.mensaje_bruce, _nuevo: true },
-      ])
-      setPose(getPose(data.mensaje_bruce.contenido))
-      if ((data.mensaje_bruce.acciones ?? []).some(a => a.tipo === 'entreno_registrado')) avisarGym()
+      recibir(await enviarMensajeBruce(sesionId, texto, imagen, control.signal), msgTemp.id, msgTemp.id)
     } catch (e) {
+      if (control.signal.aborted) return   // la paró la persona: detener() ya acomodó todo
       setMensajes(prev => prev.filter(m => m.id !== msgTemp.id))
       setInput(texto)   // no perder lo que el usuario escribió (ni la foto)
       setFoto(imagen)
       toast.error(e?.mensaje || 'No se pudo enviar. Intenta de nuevo.')
     } finally {
-      setEnviando(false)
-      inputRef.current?.focus()
+      terminar(control)
+    }
+  }
+
+  // id: el mensaje de la persona que se reemplaza; key: la suya, para que no se vuelva a animar
+  const recibir = (data, id, key) => {
+    setMensajes(prev => [
+      ...prev.filter(m => m.id !== id),
+      { ...data.mensaje_usuario, _key: key, _nuevo: true },
+      ...(data.mensaje_bruce ? [{ ...data.mensaje_bruce, _nuevo: true }] : []),
+    ])
+    if (!data.mensaje_bruce) return
+    setPose(getPose(data.mensaje_bruce.contenido))
+    if ((data.mensaje_bruce.acciones ?? []).some(a => a.tipo === 'entreno_registrado')) avisarGym()
+  }
+
+  const terminar = (control) => {
+    if (controlRef.current !== control) return   // ya la había parado
+    controlRef.current = null
+    setEnviando(false)
+    inputRef.current?.focus()
+  }
+
+  // Parar: el mensaje de la persona queda (marcado) y Bruce no contesta
+  const detener = () => {
+    const control = controlRef.current
+    if (!control) return
+    controlRef.current = null
+    control.abort()
+    setEnviando(false)
+    haptic(8)
+    setMensajes(prev => prev.map((m, i) => (i === prev.length - 1 && m.rol === 'user' ? { ...m, detenido: true } : m)))
+    detenerBruce(sesionId)
+      .then(r => setMensajes(prev => {
+        let lista = prev
+        const ultimo = lista[lista.length - 1]
+        // El mensaje ya guardado reemplaza al provisional (así se puede volver a mandar)
+        if (r?.mensaje_usuario && ultimo?.rol === 'user' && typeof ultimo.id !== 'number') {
+          lista = [...lista.slice(0, -1), { ...r.mensaje_usuario, _key: ultimo._key ?? ultimo.id }]
+        }
+        // Alcanzó a contestar antes de parar: se muestra la respuesta
+        if (r?.mensaje_bruce && !lista.some(m => m.id === r.mensaje_bruce.id)) {
+          lista = [...lista.map(m => (m.detenido ? { ...m, detenido: false } : m)), { ...r.mensaje_bruce, _nuevo: true }]
+        }
+        return lista
+      }))
+      .catch(() => {})
+  }
+
+  // Otra respuesta para el último mensaje de la persona (también si se paró)
+  const reintentar = async () => {
+    if (enviando) return
+    const i = mensajes.findLastIndex(m => m.rol === 'user')
+    const suyo = mensajes[i]
+    if (!suyo || typeof suyo.id !== 'number') return
+    const antes = mensajes
+    haptic(6)
+    setMensajes(antes.slice(0, i + 1).map(m => (m === suyo ? { ...m, detenido: false } : m)))
+    setEnviando(true)
+    const control = new AbortController()
+    controlRef.current = control
+    try {
+      recibir(await reintentarBruce(sesionId, suyo.id, control.signal), suyo.id, suyo._key ?? suyo.id)
+    } catch (e) {
+      if (control.signal.aborted) return
+      setMensajes(antes)
+      toast.error(e?.mensaje || 'No se pudo. Intenta de nuevo.')
+    } finally {
+      terminar(control)
     }
   }
 
@@ -635,7 +777,10 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
         )}
 
         {mensajes.map((m, i) => (
-          <Mensaje key={m._key ?? m.id} msg={m} agrupado={i > 0 && mensajes[i - 1].rol === m.rol} animar={!!m._nuevo} sexo={sexo} />
+          <Mensaje
+            key={m._key ?? m.id} msg={m} agrupado={i > 0 && mensajes[i - 1].rol === m.rol} animar={!!m._nuevo} sexo={sexo}
+            onReintentar={i === mensajes.length - 1 && !enviando ? reintentar : undefined}
+          />
         ))}
         {enviando && <Escribiendo />}
       </div>
@@ -699,19 +844,35 @@ function Conversacion({ sesionId, onVolver, tecladoAbierto, sexo }) {
               maxHeight: '132px', overflowY: 'auto',
             }}
           />
-          <button
-            onClick={enviar}
-            disabled={!puedeEnviar}
-            aria-label='Enviar mensaje'
-            style={{
-              width: '36px', height: '36px', borderRadius: '50%', flexShrink: 0,
-              background: puedeEnviar ? 'var(--green)' : 'rgba(255,255,255,0.1)',
-              color: puedeEnviar ? '#000' : 'var(--label-3)',
-              display: 'flex', alignItems: 'center', justifyContent: 'center',
-            }}
-          >
-            <IconArrowUp size={20} strokeWidth={2.5} />
-          </button>
+          {enviando ? (
+            <button
+              onClick={detener}
+              aria-label='Parar la respuesta'
+              className='nf-press'
+              style={{
+                width: '36px', height: '36px', borderRadius: '50%', flexShrink: 0,
+                background: 'var(--label)', color: 'var(--bg)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+            >
+              <IconPlayerStopFilled size={14} />
+            </button>
+          ) : (
+            <button
+              onClick={enviar}
+              disabled={!puedeEnviar}
+              aria-label='Enviar mensaje'
+              className='nf-press'
+              style={{
+                width: '36px', height: '36px', borderRadius: '50%', flexShrink: 0,
+                background: puedeEnviar ? 'var(--green)' : 'rgba(255,255,255,0.1)',
+                color: puedeEnviar ? '#000' : 'var(--label-3)',
+                display: 'flex', alignItems: 'center', justifyContent: 'center',
+              }}
+            >
+              <IconArrowUp size={20} strokeWidth={2.5} />
+            </button>
+          )}
         </div>
       </div>
     </div>

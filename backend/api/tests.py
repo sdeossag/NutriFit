@@ -2331,6 +2331,29 @@ class EntrenoChatTests(Base):
         self.assertEqual(s.rutina_snapshot['ejercicios'][0]['nombre'], 'Sentadilla búlgara')
         self.assertEqual(s.ejercicios.get().peso_kg, 10)
 
+    def test_los_musculos_que_dice_bruce_pintan_el_mapa(self):
+        from . import mapa
+        raro = {'nombre': 'Subir al cajón a una pierna con mancuernas', 'series': 3, 'reps': '10', 'peso_kg': 15.9,
+                'musculos': ['cuadriceps', 'gluteos', 'inventado'], 'musculos_secundarios': 'gluteo medio'}
+        estirar = {'nombre': 'Estiramiento de isquios', 'musculos': None}
+        r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'hoy', 'ejercicios': [raro, estirar]})
+        self.assertEqual(r.status_code, 201, r.data)
+        s = SesionGym.objects.get(rutina_ref=self.rutina)
+        log = s.ejercicios.get(nombre__startswith='Subir')
+        self.assertEqual(log.musculos, {'primarios': ['cuadriceps', 'gluteos'], 'secundarios': ['gluteo_medio']})
+        self.assertEqual(log.musculo, 'Piernas')
+        self.assertEqual(s.rutina_snapshot['ejercicios'][0]['musculos'], log.musculos)
+        datos = mapa.series_por_musculo(self.user, HOY, HOY)
+        self.assertEqual(datos['musculos'], {'cuadriceps': 3, 'gluteos': 3, 'gluteo_medio': 1.5})
+        # Editarla después en Gym no le quita los músculos
+        uid = s.rutina_snapshot['ejercicios'][0]['uid']
+        with en(HOY):
+            self.api.post('/api/sesiones/registrar/', {
+                'fecha': HOY.isoformat(), 'rutina_ref': self.rutina.id,
+                'ejercicios': [{'nombre': raro['nombre'], 'series': 4, 'reps': '10', 'peso_kg': 16, 'uid': uid}],
+            }, format='json')
+        self.assertEqual(mapa.series_por_musculo(self.user, HOY, HOY)['musculos']['cuadriceps'], 4)
+
     def test_deshacer_borra_la_sesion_o_la_devuelve_como_estaba(self):
         r = self.enviar({'rutina': 'Terapia X-Move', 'dia': 'ayer', 'ejercicios': self.EJERCICIOS})
         msg = r.data['mensaje_bruce']['id']
@@ -2461,3 +2484,56 @@ class ChatRobustoTests(Base):
         with en(HOY), mock.patch('api.views._groq_mensaje', side_effect=self.error_http(429)):
             r = self.api.post(f'/api/chat/{self.chat.id}/mensaje/', {'mensaje': 'hola'}, format='json')
         self.assertIn('Dame un minuto', r.data['mensaje_bruce']['contenido'])
+
+
+class ChatPararReintentarTests(Base):
+    """Parar la respuesta de Bruce y pedirle otra, como en cualquier chat."""
+
+    def setUp(self):
+        super().setUp()
+        from .models import SesionChat
+        self.chat = SesionChat.objects.create(usuario=self.user)
+
+    def enviar(self, cuerpo, ia):
+        with en(HOY), mock.patch('api.views._groq_mensaje', side_effect=ia):
+            return self.api.post(f'/api/chat/{self.chat.id}/mensaje/', cuerpo, format='json')
+
+    def test_parar_no_guarda_la_respuesta(self):
+        from .models import MensajeChat
+
+        def ia(payload):
+            # La persona toca parar mientras Bruce piensa
+            self.assertEqual(self.api.post(f'/api/chat/{self.chat.id}/detener/').status_code, 200)
+            return {'content': 'Una respuesta larguísima'}
+
+        r = self.enviar({'mensaje': 'hola'}, ia)
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertTrue(r.data['detenido'])
+        self.assertIsNone(r.data['mensaje_bruce'])
+        self.assertEqual(list(MensajeChat.objects.filter(sesion=self.chat).values_list('rol', 'detenido')), [('user', True)])
+
+    def test_reintentar_cambia_la_ultima_respuesta_y_reusa_el_mensaje(self):
+        from .models import MensajeChat
+        r = self.enviar({'mensaje': '¿cuánta proteína?'}, lambda p: {'content': 'Respuesta mala'})
+        suyo = r.data['mensaje_usuario']['id']
+        vistos = []
+
+        def ia(payload):
+            vistos.append(payload['messages'])
+            return {'content': 'Respuesta buena'}
+
+        r = self.enviar({'reintentar': suyo}, ia)
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual(r.data['mensaje_usuario']['id'], suyo)
+        self.assertEqual(list(MensajeChat.objects.filter(sesion=self.chat).values_list('contenido', flat=True)),
+                         ['¿cuánta proteína?', 'Respuesta buena'])
+        # El mensaje va una sola vez a la IA (no se repite en el historial)
+        self.assertEqual(sum(m['content'] == '¿cuánta proteína?' for m in vistos[0]), 1)
+
+    def test_no_reintenta_si_la_respuesta_cambio_algo_o_no_es_la_ultima(self):
+        from .models import MensajeChat
+        primero = MensajeChat.objects.create(sesion=self.chat, rol='user', contenido='anota agua')
+        MensajeChat.objects.create(sesion=self.chat, rol='bruce', contenido='Listo', acciones=[{'tipo': 'agua_registrada', 'id': 1}])
+        self.assertEqual(self.enviar({'reintentar': primero.id}, lambda p: {'content': 'x'}).status_code, 409)
+        MensajeChat.objects.create(sesion=self.chat, rol='user', contenido='otra cosa')
+        self.assertEqual(self.enviar({'reintentar': primero.id}, lambda p: {'content': 'x'}).status_code, 409)

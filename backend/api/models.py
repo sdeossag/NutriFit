@@ -376,6 +376,9 @@ class EjercicioLog(models.Model):
     # Ejercicio del catálogo común (api/catalogo.py) al que corresponde; '' si es propio.
     # Se fija al guardar la sesión: así se compara con amigos sin depender del nombre.
     catalogo       = models.CharField(max_length=60, blank=True, default='', db_index=True)
+    # Sin enlace al catálogo: {"primarios": [...], "secundarios": [...]} (los pone Bruce
+    # al registrar desde el chat). El mapa muscular los usa.
+    musculos       = models.JSONField(default=dict, blank=True)
 
     def __str__(self):
         return f"{self.nombre} — {self.peso_kg}kg"
@@ -518,6 +521,9 @@ class MensajeChat(models.Model):
     valoracion = models.SmallIntegerField(null=True, blank=True)
     # Miniatura (data URL, ~360 px) de la foto que mandó la persona; la original no se guarda
     imagen     = models.TextField(blank=True, default='')
+    # La persona paró la respuesta: Bruce no contesta este mensaje (salvo que ya hubiera
+    # hecho algo en la app, que se muestra para poder deshacerlo)
+    detenido   = models.BooleanField(default=False)
 
     class Meta:
         ordering = ['creado_en']
