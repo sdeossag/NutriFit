@@ -81,10 +81,12 @@ const apiFetch = async (url, options = {}) => {
 
 // Envío con cuerpo. Si falla, el error trae status y el mensaje del backend
 // (pensado para mostrarse, ej. límite de la IA o un dato inválido).
-const enviar = (method) => (path, body) =>
+// opciones: { signal } para poder cancelar la espera (parar a Bruce)
+const enviar = (method) => (path, body, opciones = {}) =>
   apiFetch(`${BASE}${path}`, {
     method,
     body: body === undefined ? undefined : body instanceof FormData ? body : JSON.stringify(body),
+    signal: opciones.signal,
   }).then(async (r) => {
     if (!r.ok) {
       const error = new Error(`${method} ${path} → ${r.status}`)
@@ -201,7 +203,10 @@ export const getSesionesChatBruce  = ()        => get('/chat/')
 export const crearSesionChat       = ()        => post('/chat/', {})
 export const getSesionChat         = (id)      => get(`/chat/${id}/`)
 export const eliminarSesionChat    = (id)      => del_(`/chat/${id}/`)
-export const enviarMensajeBruce    = (id, msg, imagen) => post(`/chat/${id}/mensaje/`, imagen ? { mensaje: msg, imagen } : { mensaje: msg })
+export const enviarMensajeBruce    = (id, msg, imagen, signal) => post(`/chat/${id}/mensaje/`, imagen ? { mensaje: msg, imagen } : { mensaje: msg }, { signal })
+// Otra respuesta para el último mensaje (msgId es el de la persona)
+export const reintentarBruce       = (id, msgId, signal) => post(`/chat/${id}/mensaje/`, { reintentar: msgId }, { signal })
+export const detenerBruce          = (id) => post(`/chat/${id}/detener/`)
 export const deshacerEntrenoBruce  = (msgId, indice) => post(`/chat/mensajes/${msgId}/deshacer-entreno/`, { indice })
 export const valorarMensajeBruce   = (id, valor) => post(`/chat/mensajes/${id}/valorar/`, { valor })
 export const getMemoriasBruce      = ()          => get('/bruce/memorias/')

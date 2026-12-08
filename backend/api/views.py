@@ -796,6 +796,15 @@ def registrar_sesion(request):
             sesion.rutina_snapshot = foto_rutina(rutina_ref)
             sesion.save(update_fields=['rutina_snapshot'])
         if registros is not None:
+            # Lo que se sabía de cada ejercicio de una sesión a la medida (el enlace o los
+            # músculos que puso Bruce) sigue al editarla en Gym: el mapa muscular lo necesita
+            foto = {e.get('uid'): e for e in (sesion.rutina_snapshot or {}).get('ejercicios') or []
+                    if isinstance(e, dict) and e.get('uid')} if (sesion.rutina_snapshot or {}).get('medida') else {}
+            for r in registros:
+                ex = foto.get(r.get('ejercicio_uid'))
+                if ex and not r['catalogo']:
+                    r['catalogo'] = str(ex.get('catalogo') or '')[:60]
+                    r['musculos'] = catalogo.limpiar_musculos(ex.get('musculos')) or {}
             sesion.ejercicios.all().delete()
             EjercicioLog.objects.bulk_create([EjercicioLog(sesion=sesion, **r) for r in registros])
 
@@ -1649,25 +1658,46 @@ def bruce_chat(request, pk):
     except SesionChat.DoesNotExist:
         return Response(status=status.HTTP_404_NOT_FOUND)
 
-    mensaje_usuario = str(request.data.get('mensaje') or '').strip()[:4000]
-    imagen = request.data.get('imagen')
-    if imagen is not None and (not isinstance(imagen, str) or not imagen.startswith('data:image/') or len(imagen) > MAX_FOTO_CHAT):
-        return Response({'error': 'La foto no es válida o es muy pesada.'}, status=status.HTTP_400_BAD_REQUEST)
-    if not mensaje_usuario and not imagen:
-        return Response({'error': 'Mensaje vacío'}, status=status.HTTP_400_BAD_REQUEST)
-
-    # La foto la lee el modelo con visión y Bruce recibe lo que se ve, en texto:
-    # así sigue usando sus herramientas con el modelo de siempre
-    foto_texto, miniatura = None, ''
-    if imagen:
-        if not contar_uso(request.user, 'chat-foto', FOTOS_CHAT_DIA):
+    respuesta_previa = None
+    if request.data.get('reintentar') is not None:
+        # Otra respuesta para el último mensaje: se reusa tal cual (texto y lo que se vio en la foto)
+        msg_user, respuesta_previa, error = _mensaje_a_reintentar(sesion, request.data.get('reintentar'))
+        if error:
+            return Response({'error': error}, status=status.HTTP_409_CONFLICT)
+        mensaje_usuario = msg_user.contenido
+        foto_texto = next((a.get('texto') for a in msg_user.acciones or [] if a.get('tipo') == 'foto'), None)
+        if msg_user.detenido:
+            msg_user.detenido = False
+            msg_user.save(update_fields=['detenido'])
+    else:
+        mensaje_usuario = str(request.data.get('mensaje') or '').strip()[:4000]
+        imagen = request.data.get('imagen')
+        if imagen is not None and (not isinstance(imagen, str) or not imagen.startswith('data:image/') or len(imagen) > MAX_FOTO_CHAT):
+            return Response({'error': 'La foto no es válida o es muy pesada.'}, status=status.HTTP_400_BAD_REQUEST)
+        if not mensaje_usuario and not imagen:
+            return Response({'error': 'Mensaje vacío'}, status=status.HTTP_400_BAD_REQUEST)
+        if imagen and not contar_uso(request.user, 'chat-foto', FOTOS_CHAT_DIA):
             return Response({'error': f'Ya mandaste {FOTOS_CHAT_DIA} fotos hoy. Mañana puedes mandar más; por ahora escríbeme.'},
                             status=status.HTTP_429_TOO_MANY_REQUESTS)
-        try:
-            foto_texto = _leer_foto_chat(imagen, mensaje_usuario)
-        except requests.RequestException as e:
-            return _respuesta_error_groq(e, 'Bruce está viendo muchas fotos. Intenta en un minuto.')
-        miniatura = _miniatura(imagen)
+        # Se guarda ya: así la persona puede parar la respuesta mientras Bruce piensa
+        msg_user = MensajeChat.objects.create(
+            sesion=sesion, rol='user', contenido=mensaje_usuario, imagen=_miniatura(imagen) if imagen else '',
+        )
+        if not sesion.titulo:
+            sesion.titulo = mensaje_usuario[:60] or 'Foto'
+            sesion.save(update_fields=['titulo'])
+
+        # La foto la lee el modelo con visión y Bruce recibe lo que se ve, en texto:
+        # así sigue usando sus herramientas con el modelo de siempre
+        foto_texto = None
+        if imagen:
+            try:
+                foto_texto = _leer_foto_chat(imagen, mensaje_usuario)
+            except requests.RequestException as e:
+                msg_user.delete()
+                return _respuesta_error_groq(e, 'Bruce está viendo muchas fotos. Intenta en un minuto.')
+            msg_user.acciones = [{'tipo': 'foto', 'texto': foto_texto}]
+            msg_user.save(update_fields=['acciones'])
 
     # Contexto del día
     from datetime import timedelta
@@ -1721,7 +1751,7 @@ HOY ({_dia(hoy)}, son las {timezone.localtime():%H:%M}; el día va en curso):
 
     # Historial de la sesión: los últimos 10 mensajes bastan para seguir la charla
     # (lo duradero va en la memoria) y cada llamada gasta bastante menos cuota
-    historial = MensajeChat.objects.filter(sesion=sesion).order_by('-creado_en', '-id')[:10]
+    historial = MensajeChat.objects.filter(sesion=sesion, id__lt=msg_user.id).order_by('-creado_en', '-id')[:10]
     historial_groq = []
     for m in reversed(list(historial)):
         contenido = m.contenido
@@ -1836,22 +1866,57 @@ Bruce: "Yo de fútbol solo sé morder el balón. De lo que sí sé: te faltan 40
         else:
             respuesta_bruce = 'Parcero, tuve un problema técnico. Intenta de nuevo.'
 
-    # Guardar ambos mensajes
-    msg_user  = MensajeChat.objects.create(
-        sesion=sesion, rol='user', contenido=mensaje_usuario, imagen=miniatura,
-        acciones=[{'tipo': 'foto', 'texto': foto_texto}] if foto_texto else [],
-    )
+    if respuesta_previa is not None:
+        respuesta_previa.delete()
+    # Si la persona la paró, no se guarda; salvo que Bruce ya hubiera cambiado algo
+    # en la app: entonces queda, para que vea la tarjeta y pueda deshacerlo
+    if (MensajeChat.objects.filter(pk=msg_user.pk, detenido=True).exists()
+            and not any(a.get('tipo') not in SIN_EFECTO for a in acciones)):
+        return Response({'mensaje_usuario': MensajeChatSerializer(msg_user).data, 'mensaje_bruce': None, 'detenido': True})
     msg_bruce = MensajeChat.objects.create(sesion=sesion, rol='bruce', contenido=respuesta_bruce, acciones=acciones)
-
-    # Generar título de la sesión con el primer mensaje
-    if not sesion.titulo:
-        sesion.titulo = mensaje_usuario[:60] or 'Foto'
-        sesion.save(update_fields=['titulo'])
 
     return Response({
         'mensaje_usuario': MensajeChatSerializer(msg_user).data,
         'mensaje_bruce':   MensajeChatSerializer(msg_bruce).data,
     }, status=status.HTTP_201_CREATED)
+
+
+# Acciones de Bruce que no cambian nada en la app (solo muestran algo)
+SIN_EFECTO = {'ejercicio'}
+
+
+def _mensaje_a_reintentar(sesion, pk):
+    """(mensaje de la persona, respuesta de Bruce a borrar o None, error). Solo el último
+    mensaje, y solo si su respuesta no dejó cambios hechos (se duplicarían)."""
+    try:
+        msg = MensajeChat.objects.filter(sesion=sesion, pk=int(pk), rol='user').first()
+    except (TypeError, ValueError):
+        msg = None
+    if msg is None:
+        return None, None, 'Ese mensaje no existe.'
+    despues = list(MensajeChat.objects.filter(sesion=sesion, id__gt=msg.id)[:2])
+    if len(despues) > 1 or (despues and despues[0].rol != 'bruce'):
+        return None, None, 'Solo se puede reintentar el último mensaje.'
+    respuesta = despues[0] if despues else None
+    if respuesta and any(a.get('tipo') not in SIN_EFECTO and not a.get('deshecho') for a in respuesta.acciones or []):
+        return None, None, 'Bruce ya hizo cambios con esa respuesta. Deshazlos primero o escríbele de nuevo.'
+    return msg, respuesta, None
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def detener_chat(request, pk):
+    """Para la respuesta que Bruce está pensando en esta conversación."""
+    sesion = SesionChat.objects.filter(pk=pk, usuario=request.user).first()
+    if sesion is None:
+        return Response(status=status.HTTP_404_NOT_FOUND)
+    ultimo = MensajeChat.objects.filter(sesion=sesion).order_by('-id').first()
+    if ultimo is not None and ultimo.rol == 'user' and not ultimo.detenido:
+        ultimo.detenido = True
+        ultimo.save(update_fields=['detenido'])
+        return Response({'ok': True, 'mensaje_usuario': MensajeChatSerializer(ultimo).data})
+    # Ya había contestado: se devuelve la respuesta para mostrarla
+    return Response({'ok': True, 'mensaje_bruce': MensajeChatSerializer(ultimo).data if ultimo and ultimo.rol == 'bruce' else None})
 
 
 @api_view(['POST'])

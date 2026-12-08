@@ -17,6 +17,19 @@ from .models import EjercicioLog, EjercicioPersonalizado, Rutina, SesionGym, nue
 from .rutinas import foto_rutina
 
 MAX_EJERCICIOS = 30
+# Para que el mapa muscular cuente lo que se hizo aunque el nombre no esté en el catálogo
+MUSCULOS_IA = ('Claves de texto de los 1-3 músculos que más trabaja, de esta lista: '
+               + ', '.join(list(catalogo.MUSCULOS) + [catalogo.CARDIO])
+               + '. Ej. ["cuadriceps", "gluteos"]. "cardio" solo para correr, bici, saltos continuos. Estiramientos y movilidad: null.')
+
+
+def _claves(valor):
+    """["cuadriceps", "gluteos"] o "cuadriceps, gluteos" → lista de textos."""
+    if isinstance(valor, str):
+        valor = re.split(r'[,;/|]+|\s+y\s+', valor)
+    if not isinstance(valor, list):
+        return []
+    return [str(v).strip().lower().replace(' ', '_') for v in valor if isinstance(v, (str, int))][:8]
 
 HERRAMIENTA = {'type': 'function', 'function': {
     'name': 'registrar_entreno',
@@ -35,6 +48,9 @@ HERRAMIENTA = {'type': 'function', 'function': {
             'peso_kg': {'type': ['number', 'string', 'null'], 'description': ('Kilos de ESE ejercicio. Si lo dijo en kg, déjalo igual (35 kg = 35). Solo si lo dijo en libras (lb), '
                                                                              'conviértelo: 1 lb = 0,4536 kg (35 lb = 15,9). null si fue sin peso.')},
             'notas': {'type': ['string', 'null'], 'description': 'Detalle útil que dijo (banda roja, velocidad, cada pierna…).'},
+            # Dos campos planos y sin "items": con un objeto anidado el modelo se enreda
+            'musculos': {'type': ['array', 'string', 'null'], 'description': MUSCULOS_IA},
+            'musculos_secundarios': {'type': ['array', 'string', 'null'], 'description': 'Claves de los que ayudan (0-4), de la misma lista.'},
         }, 'required': ['nombre']}},
         'actualizar_base': {'type': ['boolean', 'null'], 'description': 'true SOLO si pidió explícitamente dejar esta lista como su rutina de base.'},
     }, 'required': ['rutina', 'dia', 'ejercicios']},
@@ -98,6 +114,8 @@ def _limpiar(lista):
             'reps':    ' '.join(str(item.get('reps') or '').split())[:30] or '—',
             'peso_kg': _kilos(item.get('peso_kg')),
             'notas':   ' '.join(str(item.get('notas') or '').split())[:200],
+            'musculos': catalogo.limpiar_musculos({'primarios': _claves(item.get('musculos')),
+                                                   'secundarios': _claves(item.get('musculos_secundarios'))}) or {},
         })
     return limpios
 
@@ -111,7 +129,7 @@ def _estado(sesion):
         'logs': [{
             'nombre': e.nombre, 'musculo': e.musculo, 'series': e.series, 'reps': e.reps, 'peso_kg': e.peso_kg,
             'notas': e.notas, 'completado': e.completado, 'series_detalle': e.series_detalle,
-            'ejercicio_uid': e.ejercicio_uid, 'catalogo': e.catalogo,
+            'ejercicio_uid': e.ejercicio_uid, 'catalogo': e.catalogo, 'musculos': e.musculos,
         } for e in sesion.ejercicios.all()],
     }
 
@@ -130,6 +148,7 @@ def registrar(user, args):
     fecha = hoy - timedelta(days=1) if dia == 'ayer' else hoy
 
     # Músculo, color y enlace al catálogo: primero su biblioteca, luego un parecido seguro
+    # y, si no hay ninguno, los músculos que dijo la IA
     nombres = [e['nombre'] for e in ejercicios]
     enlaces = resolver_catalogo(user, nombres)
     biblioteca = {
@@ -139,12 +158,14 @@ def registrar(user, args):
     for e in ejercicios:
         propio = biblioteca.get(e['nombre'].lower())
         enlace = enlaces.get(e['nombre'].lower(), '')
-        musculo = (propio.musculo if propio else '') or (catalogo.EJERCICIOS[enlace]['grupo'] if enlace in catalogo.EJERCICIOS else 'Personalizado')
+        musculos = {} if (enlace or (propio and propio.musculos)) else e['musculos']
+        musculo = ((propio.musculo if propio else '') or catalogo.grupo_de(enlace, musculos) or 'Personalizado')
         uid = nuevo_uid()
         peso = e['peso_kg']
         lista.append({
             'uid': uid, 'nombre': e['nombre'], 'musculo': musculo, 'series': e['series'], 'reps': e['reps'],
             'peso': (str(peso).rstrip('0').rstrip('.') if peso else '—'), 'custom': propio is None,
+            **({'catalogo': enlace} if enlace else {}), **({'musculos': musculos} if musculos else {}),
             **({'color': propio.color} if propio and propio.color else {}),
         })
         # Solo repeticiones de verdad ("12", "10-12"); un tiempo ("30 s") no se cuenta como reps
@@ -154,6 +175,7 @@ def registrar(user, args):
         logs.append(EjercicioLog(
             nombre=e['nombre'], musculo=musculo, series=e['series'], reps=e['reps'], peso_kg=peso,
             notas=e['notas'], completado=True, series_detalle=detalle, ejercicio_uid=uid, catalogo=enlace,
+            musculos=musculos,
         ))
 
     base = bool(args.get('actualizar_base'))

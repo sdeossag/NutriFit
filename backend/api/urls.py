@@ -77,6 +77,7 @@ urlpatterns = [
     path('chat/<int:pk>/mensaje/',      views.bruce_chat,           name='chat-mensaje'),
     path('chat/mensajes/<int:pk>/valorar/', views.valorar_mensaje,  name='chat-valorar'),
     path('chat/mensajes/<int:pk>/deshacer-entreno/', views.deshacer_entreno, name='chat-deshacer-entreno'),
+    path('chat/<int:pk>/detener/',      views.detener_chat,         name='chat-detener'),
     path('bruce/memorias/',             views.memorias_bruce,       name='bruce-memorias'),
     path('bruce/memorias/<int:pk>/',    views.memoria_bruce_detalle, name='bruce-memoria'),
 

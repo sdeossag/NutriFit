@@ -364,7 +364,7 @@ class AlimentoAlacenaSerializer(serializers.ModelSerializer):
 class MensajeChatSerializer(serializers.ModelSerializer):
     class Meta:
         model  = MensajeChat
-        fields = ['id', 'rol', 'contenido', 'acciones', 'creado_en', 'valoracion', 'imagen']
+        fields = ['id', 'rol', 'contenido', 'acciones', 'creado_en', 'valoracion', 'imagen', 'detenido']
 
     def to_representation(self, instancia):
         datos = super().to_representation(instancia)
