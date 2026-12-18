@@ -19,6 +19,20 @@ SELLOS = ('azucares', 'sodio', 'grasas_saturadas', 'grasas_trans', 'edulcorantes
 NIVELES = ((85, 'excelente', 'Excelente'), (70, 'buena', 'Buena'), (50, 'regular', 'Regular'), (0, 'por_mejorar', 'Por mejorar'))
 
 
+def kcal_por_macros(proteina, carbos, grasas):
+    """Calorías que dan los macros (Atwater: 4, 4 y 9 kcal por gramo)."""
+    return round(4 * (proteina or 0) + 4 * (carbos or 0) + 9 * (grasas or 0))
+
+
+def kcal_cuadran(calorias, proteina, carbos, grasas):
+    """Si las calorías se parecen a las de los macros. Margen del 20 % y al menos
+    30 kcal, para que el redondeo de algo pequeño (una galleta) no cuente."""
+    esperado = kcal_por_macros(proteina, carbos, grasas)
+    if not esperado:
+        return True
+    return abs((calorias or 0) - esperado) <= max(0.2 * esperado, 30)
+
+
 def _num(valor, tope, decimales=1):
     """Número dentro de [0, tope] o None si no se puede leer."""
     if valor is None or isinstance(valor, bool):

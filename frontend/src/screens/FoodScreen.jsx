@@ -3,7 +3,7 @@ import {
   IconCamera, IconTrash, IconX, IconCheck, IconChevronLeft,
   IconSearch, IconFlame, IconPencil, IconPackage, IconWorld, IconRefresh,
   IconDroplet, IconBottle, IconArrowBackUp, IconToolsKitchen2, IconChevronRight,
-  IconBowl, IconPlus, IconMinus,
+  IconBowl, IconPlus, IconMinus, IconShieldCheck,
 } from '@tabler/icons-react'
 import {
   getComidas, agregarComida, eliminarComida, analizarFoto,
@@ -42,7 +42,25 @@ const soloMacros = (x) => ({
   nombre: x.nombre, descripcion: x.descripcion || '',
   calorias: x.calorias, proteina: x.proteina, carbos: x.carbos, grasas: x.grasas,
   ...Object.fromEntries(CLAVES_CALIDAD.map(k => [k, x[k] ?? null])),
+  ...(x.fuente ? { fuente: x.fuente } : {}),
 })
+
+// De dónde salen los números de un alimento. Solo se marcan los confiables:
+// la etiqueta del empaque (INVIMA) y lo que se revisó contra ICBF o USDA
+const FUENTES = {
+  etiqueta:   { Icon: IconPackage,     tint: 'var(--blue)',  texto: 'Datos de la etiqueta' },
+  verificado: { Icon: IconShieldCheck, tint: 'var(--green)', texto: 'Verificado con ICBF o USDA' },
+}
+
+function SelloFuente({ fuente, size = 14 }) {
+  const f = FUENTES[fuente]
+  if (!f) return null
+  return (
+    <span role='img' aria-label={f.texto} title={f.texto} style={{ display: 'inline-flex', flexShrink: 0 }}>
+      <f.Icon size={size} color={f.tint} aria-hidden />
+    </span>
+  )
+}
 
 const PROCESAMIENTO = {
   1: { texto: 'Natural',        tint: 'var(--green)' },
@@ -222,6 +240,9 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
     const vacio = (k) => (k === 'descripcion' ? '' : CAMPOS_EXTRA.some(f => f.key === k) ? null : 0)
     const cambio = ['descripcion', 'calorias', 'proteina', 'carbos', 'grasas', ...CAMPOS_EXTRA.map(f => f.key)]
       .some(k => nuevo[k] !== (resultadoLocal[k] ?? vacio(k)))
+    // Corregir lo que Bruce leyó de una etiqueta sigue siendo la etiqueta; cambiar
+    // una estimación la vuelve un dato escrito a mano
+    if (cambio && nuevo.fuente !== 'etiqueta') nuevo.fuente = 'manual'
     setResultadoLocal(nuevo)
     setNumeros(null)
     if (cambio) setReanalizado(true)
@@ -290,6 +311,9 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
 
           <div style={{ display: 'flex', gap: '6px', marginBottom: '14px', flexWrap: 'wrap' }}>
             <span className='nf-badge' style={{ '--tint': col }}>Confianza {resultadoLocal.confianza}</span>
+            {resultadoLocal.fuente === 'etiqueta' && (
+              <span className='nf-badge' style={{ '--tint': 'var(--blue)' }}><IconPackage size={12} /> Etiqueta</span>
+            )}
             {resultadoLocal.fuente === 'internet' && (
               <span className='nf-badge' style={{ '--tint': 'var(--blue)' }}><IconWorld size={12} /> Datos de internet</span>
             )}
@@ -346,7 +370,7 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
               <input
                 autoFocus
                 className='nf-input'
-                placeholder='Ej: son frisnacks, pollo apanado'
+                placeholder='Ej: son frisnacks, eran 150 g'
                 value={correccion}
                 enterKeyHint='send'
                 onChange={e => setCorreccion(e.target.value)}
@@ -442,6 +466,12 @@ function EditarAlimento({ form, setForm, onGuardar, guardando }) {
         onChange={e => setForm(p => ({ ...p, descripcion: e.target.value }))} />
       <CamposMacros valores={form} onCambio={(k, v) => setForm(p => ({ ...p, [k]: v }))} />
       <CamposExtra valores={form} onCambio={(k, v) => setForm(p => ({ ...p, [k]: v }))} />
+      {FUENTES[form.fuente] && (
+        <p className='nf-footnote' style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <SelloFuente fuente={form.fuente} size={13} />
+          {FUENTES[form.fuente].texto}. Si cambias los números, quedan como tuyos.
+        </p>
+      )}
       <button onClick={onGuardar} disabled={guardando || !form.nombre} className='nf-btn nf-btn--primary nf-btn--lg nf-btn--block' style={{ marginTop: '6px' }}>
         {guardando ? 'Guardando…' : 'Guardar cambios'}
       </button>
@@ -735,7 +765,7 @@ export default function FoodScreen({ screen }) {
       }
       setModal('alacena')
       setFormEditar(null)
-    } catch { toast.error('Error al editar.') }
+    } catch (e) { toast.error(e.mensaje || 'Error al editar.') }
     finally { setGuardando(false) }
   }
 
@@ -1127,6 +1157,7 @@ export default function FoodScreen({ screen }) {
                       <span style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '16px', fontWeight: 500, minWidth: 0 }}>
                         {a.es_plato && <IconBowl size={15} color='var(--green)' aria-label='Plato' style={{ flexShrink: 0 }} />}
                         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.nombre}</span>
+                        <SelloFuente fuente={a.fuente} />
                       </span>
                       {a.descripcion && <span className='nf-caption' style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.descripcion}</span>}
                       <span style={{ display: 'flex', gap: '10px', alignItems: 'center', marginTop: '4px' }}>

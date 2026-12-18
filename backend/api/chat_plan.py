@@ -52,6 +52,8 @@ HERRAMIENTAS = [
         'name': 'registrar_comida',
         'description': ('Anota en su diario de hoy algo que YA comió, cuando lo cuenta o pide anotarlo. Estima tú los macros y la '
                         'calidad de la porción que describió, incluida la bebida: todo lo que contó, no solo el plato. '
+                        'Piensa cada ingrediente con sus gramos y valores estándar (tabla del ICBF o USDA), súmalos y '
+                        'revisa que calorias ≈ 4×proteina + 4×carbos + 9×grasas. '
                         'Referencias: perro caliente ≈ 300 kcal y 900 mg de sodio; gaseosa de 400 ml ≈ 170 kcal y 42 g de '
                         'azúcar añadido. No registres lo que solo piensa comer.'),
         'parameters': {'type': 'object', 'properties': {
@@ -190,6 +192,9 @@ def _registrar_comida(user, args):
     macros = {k: _numero(args.get(k), 0, 400) for k in ('proteina', 'carbos', 'grasas')}
     if not nombre or kcal is None or None in macros.values():
         return {'error': 'Faltan datos o los macros no tienen sentido; pregúntale la porción.'}, None
+    # Si las calorías no cuadran con los macros, mandan los macros (igual que en las fotos)
+    if not calidad.kcal_cuadran(kcal, **macros):
+        kcal = calidad.kcal_por_macros(**macros)
     c = Comida.objects.create(usuario=user, nombre=nombre, calorias=round(kcal), fecha=timezone.localdate(),
                               **{k: round(v, 1) for k, v in macros.items()}, **calidad.limpiar_calidad(args))
     del_dia = list(Comida.objects.filter(usuario=user, fecha=c.fecha).only('calorias', 'proteina', 'procesamiento', *CAMPOS_CALIDAD))

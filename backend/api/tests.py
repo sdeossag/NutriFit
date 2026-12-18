@@ -9,7 +9,7 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 
 from . import estadisticas
-from .models import Comida, EjercicioLog, PesoCorporal, PlanDia, Rutina, RutinaDia, SesionGym
+from .models import AlimentoAlacena, Comida, EjercicioLog, PesoCorporal, PlanDia, Rutina, RutinaDia, SesionGym
 
 User = get_user_model()
 
@@ -2537,3 +2537,62 @@ class ChatPararReintentarTests(Base):
         self.assertEqual(self.enviar({'reintentar': primero.id}, lambda p: {'content': 'x'}).status_code, 409)
         MensajeChat.objects.create(sesion=self.chat, rol='user', contenido='otra cosa')
         self.assertEqual(self.enviar({'reintentar': primero.id}, lambda p: {'content': 'x'}).status_code, 409)
+
+
+class FuenteDatosTests(Base):
+    """De dónde salen los números de un alimento y que las calorías cuadren."""
+
+    def crear(self, **datos):
+        base = {'nombre': 'Algo', 'calorias': 100, 'proteina': 5, 'carbos': 15, 'grasas': 2}
+        return self.api.post('/api/alacena/', {**base, **datos}, format='json')
+
+    def test_la_etiqueta_se_guarda_y_se_respeta_aunque_no_cuadre(self):
+        # Una etiqueta puede traer fibra o polialcoholes que Atwater no ve
+        r = self.crear(nombre='Galleta', calorias=150, proteina=2, carbos=20, grasas=3, fuente='etiqueta')
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual((r.data['fuente'], r.data['calorias']), ('etiqueta', 150))
+
+    def test_una_estimacion_que_no_cuadra_se_corrige_con_los_macros(self):
+        r = self.crear(nombre='Alita', calorias=130, proteina=13, carbos=5, grasas=18)
+        self.assertEqual(r.status_code, 201, r.data)
+        self.assertEqual((r.data['fuente'], r.data['calorias']), ('estimacion', 234))
+
+    def test_lo_escrito_a_mano_que_no_cuadra_se_devuelve_con_el_valor_esperado(self):
+        r = self.crear(nombre='Cerdo', calorias=100, proteina=38, carbos=0, grasas=13, fuente='manual')
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('269 kcal', str(r.data['calorias']))
+
+    def test_algo_pequeno_no_choca_por_redondeo(self):
+        r = self.crear(nombre='Miel', calorias=8, proteina=0, carbos=2.9, grasas=0, fuente='manual')
+        self.assertEqual(r.status_code, 201, r.data)
+
+    def test_el_cliente_no_puede_marcar_verificado_ni_valores_raros(self):
+        self.assertEqual(self.crear(fuente='verificado').data['fuente'], 'estimacion')
+        self.assertEqual(self.crear(fuente='internet').data['fuente'], 'estimacion')
+
+    def test_editar_los_numeros_de_una_etiqueta_la_vuelve_manual(self):
+        a = self.crear(nombre='Yogur', calorias=78, proteina=7.1, carbos=11, grasas=0.6, fuente='etiqueta').data
+        # La app manda todos los campos aunque solo cambie el nombre
+        r = self.api.patch(f"/api/alacena/{a['id']}/", {'nombre': 'Yogur griego', 'calorias': 78, 'proteina': 7.1,
+                                                         'carbos': 11, 'grasas': 0.6}, format='json')
+        self.assertEqual(r.data['fuente'], 'etiqueta')
+        r = self.api.patch(f"/api/alacena/{a['id']}/", {'proteina': 8, 'calorias': 82}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+        self.assertEqual(r.data['fuente'], 'manual')
+
+    def test_editar_el_nombre_de_algo_viejo_no_obliga_a_cuadrarlo(self):
+        a = AlimentoAlacena.objects.create(usuario=self.user, nombre='Viejo', calorias=130, proteina=13, carbos=5, grasas=18)
+        r = self.api.patch(f'/api/alacena/{a.id}/', {'nombre': 'Alita', 'calorias': 130}, format='json')
+        self.assertEqual(r.status_code, 200, r.data)
+
+    def test_usar_un_alimento_pasa_su_fuente_al_diario(self):
+        a = self.crear(nombre='Leche', calorias=94, proteina=6, carbos=9.6, grasas=3.4, fuente='etiqueta').data
+        r = self.api.post(f"/api/alacena/{a['id']}/usar/", {'porciones': 1}, format='json')
+        self.assertEqual(r.data['fuente'], 'etiqueta')
+
+    def test_bruce_por_chat_cuadra_las_calorias(self):
+        from . import chat_plan
+        res, accion = chat_plan.ejecutar(self.user, 'registrar_comida', {
+            'nombre': 'Alita frita', 'calorias': 130, 'proteina': 13, 'carbos': 5, 'grasas': 18})
+        self.assertTrue(res.get('ok'), res)
+        self.assertEqual(accion['calorias'], 234)
