@@ -6,6 +6,7 @@ from rest_framework import serializers
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.utils import timezone
+from . import calidad
 from .models import (
     CAMPOS_CALIDAD, Comida, SesionGym, EjercicioLog, PesoCorporal, AlimentoAlacena, IngredientePlato,
     MensajeChat, SesionChat,
@@ -223,7 +224,50 @@ class OnboardingSerializer(serializers.ModelSerializer):
 #  COMIDAS
 # ──────────────────────────────────────────────
 
+MACROS = ('calorias', 'proteina', 'carbos', 'grasas')
+
+
+def revisar_kcal(attrs, instance=None):
+    """Que las calorías cuadren con los macros. La etiqueta se respeta tal cual;
+    una estimación se corrige sola (mandan los macros); lo que alguien escribe a
+    mano se devuelve con el valor que daría, para que lo revise.
+
+    Solo mira cuando cambia algún número: editar el nombre de algo viejo no
+    obliga a arreglar sus macros."""
+    if instance is not None and not any(
+        c in attrs and attrs[c] != getattr(instance, c) for c in MACROS
+    ):
+        return attrs
+    final = {c: attrs.get(c, getattr(instance, c, 0) if instance else 0) for c in MACROS}
+    fuente = attrs.get('fuente', getattr(instance, 'fuente', 'estimacion') if instance else 'estimacion')
+    if fuente == 'etiqueta' or calidad.kcal_cuadran(**final):
+        return attrs
+    esperado = calidad.kcal_por_macros(final['proteina'], final['carbos'], final['grasas'])
+    if fuente == 'estimacion':
+        attrs['calorias'] = esperado
+        return attrs
+    raise serializers.ValidationError({'calorias': (
+        f'Las calorías no cuadran con los macros: con esa proteína, carbos y grasa serían unas {esperado} kcal.'
+    )})
+
+
+def fuente_del_cliente(attrs, instance=None):
+    """El cliente marca etiqueta, estimación o manual; "verificado" solo lo pone
+    quien revisa los datos. Si alguien cambia a mano los números de una etiqueta
+    o una estimación, pasan a ser datos suyos ("manual"). Un valor que no conocemos se ignora."""
+    if 'fuente' in attrs and attrs['fuente'] not in dict(Comida.FUENTES):
+        attrs.pop('fuente')
+    if attrs.get('fuente') == 'verificado' and getattr(instance, 'fuente', None) != 'verificado':
+        attrs.pop('fuente')
+    if instance is not None and 'fuente' not in attrs:
+        if any(c in attrs and attrs[c] != getattr(instance, c) for c in (*MACROS, *CAMPOS_CALIDAD)):
+            attrs['fuente'] = 'manual'
+    return attrs
+
+
 class ComidaSerializer(serializers.ModelSerializer):
+    # Texto libre aquí; fuente_del_cliente decide qué valor vale
+    fuente = serializers.CharField(required=False, max_length=20)
     calorias = serializers.IntegerField(min_value=0, max_value=10000, required=False)
     proteina = serializers.FloatField(min_value=0, max_value=1000, required=False)
     carbos   = serializers.FloatField(min_value=0, max_value=1000, required=False)
@@ -233,6 +277,10 @@ class ComidaSerializer(serializers.ModelSerializer):
         model  = Comida
         fields = '__all__'
         read_only_fields = ['usuario']
+
+    def validate(self, attrs):
+        attrs = fuente_del_cliente(attrs, self.instance)
+        return revisar_kcal(attrs, self.instance)
 
 
 # ──────────────────────────────────────────────
@@ -283,6 +331,8 @@ MACROS_ALACENA = ('calorias', 'proteina', 'carbos', 'grasas', *CAMPOS_CALIDAD, '
 
 
 class AlimentoAlacenaSerializer(serializers.ModelSerializer):
+    # Texto libre aquí; fuente_del_cliente decide qué valor vale
+    fuente = serializers.CharField(required=False, max_length=20)
     # Solo para platos: [{alimento: id, porciones}]. Los macros del plato se
     # calculan en el servidor con los de cada ingrediente.
     ingredientes = IngredienteEntradaSerializer(many=True, required=False, write_only=True)
@@ -320,7 +370,13 @@ class AlimentoAlacenaSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if self.instance is not None and 'ingredientes' in attrs and not self.instance.es_plato:
             raise serializers.ValidationError({'ingredientes': 'Este alimento no es un plato.'})
-        return attrs
+        # Los números de un plato salen de sus ingredientes
+        es_plato = 'ingredientes' in attrs or getattr(self.instance, 'es_plato', False)
+        if es_plato:
+            attrs.pop('fuente', None)
+            return attrs
+        attrs = fuente_del_cliente(attrs, self.instance)
+        return revisar_kcal(attrs, self.instance)
 
     @staticmethod
     def _poner_ingredientes(plato, ingredientes):

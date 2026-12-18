@@ -91,7 +91,12 @@ const enviar = (method) => (path, body, opciones = {}) =>
     if (!r.ok) {
       const error = new Error(`${method} ${path} → ${r.status}`)
       error.status = r.status
-      try { error.mensaje = (await r.json()).error } catch { /* sin cuerpo JSON */ }
+      try {
+        const cuerpo = await r.json()
+        // DRF manda {campo: ['mensaje']} cuando un dato no pasa la validación
+        const deCampo = Object.values(cuerpo || {}).find(v => Array.isArray(v) && typeof v[0] === 'string')
+        error.mensaje = cuerpo.error || deCampo?.[0]
+      } catch { /* sin cuerpo JSON */ }
       throw error
     }
     return r.status === 204 ? null : r.json()

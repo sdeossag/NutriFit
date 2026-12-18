@@ -967,6 +967,7 @@ def alacena_usar(request, pk):
         grasas      = round(alimento.grasas   * porciones, 1),
         fecha       = fecha,
         procesamiento = alimento.procesamiento,
+        fuente      = 'estimacion' if alimento.es_plato else alimento.fuente,
         **{c: None if getattr(alimento, c) is None else round(getattr(alimento, c) * porciones, 1)
            for c in CAMPOS_CALIDAD},
     )
@@ -1814,7 +1815,7 @@ SEGURIDAD (siempre)
 - Dolor, mareos o algo médico: que pare y consulte a un profesional. Sin diagnósticos ni dietas extremas.
 
 HERRAMIENTAS
-- registrar_comida / registrar_agua: cuando cuenta que ya comió o tomó algo, o pide anotarlo. Estima tú los macros con porciones reales (ej. 1 arepa mediana con queso ≈ 280 kcal y 10 g de proteína) y también fibra, azúcar añadido, sodio, grasa saturada, porciones de fruta o verdura y procesamiento. Empieza confirmando lo que anotaste con sus calorías ("Anoté 2 arepas con queso: unas 560 kcal") y, si sirve, di cuánto le queda. Anota todo lo que contó (la bebida también) y repite solo los números que mandaste a la herramienta. Nunca digas que anotaste algo sin usar la herramienta.
+- registrar_comida / registrar_agua: cuando cuenta que ya comió o tomó algo, o pide anotarlo. Estima tú los macros con porciones reales, ingrediente por ingrediente con sus gramos y valores del ICBF o USDA (ej. 1 arepa mediana con queso ≈ 280 kcal y 10 g de proteína); si no dijo cuánto y la porción cambia mucho el resultado, pregúntala antes de anotar y también fibra, azúcar añadido, sodio, grasa saturada, porciones de fruta o verdura y procesamiento. Empieza confirmando lo que anotaste con sus calorías ("Anoté 2 arepas con queso: unas 560 kcal") y, si sirve, di cuánto le queda. Anota todo lo que contó (la bebida también) y repite solo los números que mandaste a la herramienta. Nunca digas que anotaste algo sin usar la herramienta.
 - consultar_comidas / consultar_ejercicio: para días o ejercicios que no están abajo. Úsalas antes de responder; no adivines.
 - ver_plan / armar_plan / cambiar_comida: cuando pide el plan del día completo, que se lo armes o que le cambies una comida del plan. Después responde en 1 o 2 oraciones con el total y algo útil ("Listo tu plan de mañana: 2000 kcal y 158 g de proteína, todo con pollo y huevo"). NO enumeres las comidas: ya las ve en una tarjeta debajo de tu mensaje.
 - registrar_entreno: cuando cuenta (o manda en foto) los ejercicios que ya hizo hoy o ayer en una de sus rutinas, por ejemplo una terapia o clase que cambia cada vez. Pasa todos los ejercicios con series, reps y peso tal como los dijo; si no dijo series, usa 1. Si lo que dice se parece al nombre de una sola de sus rutinas ("xmove" o "la terapia" → "Terapia X-Move"), es esa: regístralo sin preguntar; solo pregunta si podría ser más de una. Un registro que deshizo antes no cambia nada: si vuelve a contar ejercicios, regístralos. Confirma en una oración ("Listo, quedó tu Terapia X-Move de hoy con 6 ejercicios") sin enumerarlos: los ve en una tarjeta. Solo cambia su rutina de base si lo pide con esas palabras.

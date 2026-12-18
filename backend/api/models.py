@@ -289,6 +289,12 @@ CAMPOS_CALIDAD = ('fibra', 'azucar', 'sodio', 'grasa_sat', 'frutas_verduras')
 
 class NutrientesCalidad(models.Model):
     PROCESAMIENTO = [(1, 'Natural o poco procesado'), (2, 'Procesado'), (3, 'Ultraprocesado')]
+    # De dónde salen los números: la etiqueta (vigilada por el INVIMA) se respeta
+    # tal cual; "verificado" es una estimación revisada contra ICBF o USDA
+    FUENTES = [('etiqueta', 'Etiqueta'), ('verificado', 'Verificado'),
+               ('estimacion', 'Estimación'), ('manual', 'Manual')]
+
+    fuente          = models.CharField(max_length=12, choices=FUENTES, default='estimacion')
 
     fibra           = models.FloatField(null=True, blank=True, validators=_rango(200))      # g
     azucar          = models.FloatField(null=True, blank=True, validators=_rango(500))      # g de azúcar añadido
