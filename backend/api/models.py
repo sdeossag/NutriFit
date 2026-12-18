@@ -291,7 +291,9 @@ class NutrientesCalidad(models.Model):
     PROCESAMIENTO = [(1, 'Natural o poco procesado'), (2, 'Procesado'), (3, 'Ultraprocesado')]
     # De dónde salen los números: la etiqueta (vigilada por el INVIMA) se respeta
     # tal cual; "verificado" es una estimación revisada contra ICBF o USDA
-    FUENTES = [('etiqueta', 'Etiqueta'), ('verificado', 'Verificado'),
+    # "tabla": de la foto, Bruce solo dio el alimento y los gramos; los nutrientes
+    # salen de la tabla de referencia (tabla_alimentos.py)
+    FUENTES = [('etiqueta', 'Etiqueta'), ('verificado', 'Verificado'), ('tabla', 'Tabla'),
                ('estimacion', 'Estimación'), ('manual', 'Manual')]
 
     fuente          = models.CharField(max_length=12, choices=FUENTES, default='estimacion')

@@ -229,7 +229,7 @@ MACROS = ('calorias', 'proteina', 'carbos', 'grasas')
 
 def revisar_kcal(attrs, instance=None):
     """Que las calorías cuadren con los macros. La etiqueta se respeta tal cual;
-    una estimación se corrige sola (mandan los macros); lo que alguien escribe a
+    una estimación o un cálculo con tabla se corrige solo (mandan los macros); lo que alguien escribe a
     mano se devuelve con el valor que daría, para que lo revise.
 
     Solo mira cuando cambia algún número: editar el nombre de algo viejo no
@@ -243,7 +243,7 @@ def revisar_kcal(attrs, instance=None):
     if fuente == 'etiqueta' or calidad.kcal_cuadran(**final):
         return attrs
     esperado = calidad.kcal_por_macros(final['proteina'], final['carbos'], final['grasas'])
-    if fuente == 'estimacion':
+    if fuente in ('estimacion', 'tabla'):
         attrs['calorias'] = esperado
         return attrs
     raise serializers.ValidationError({'calorias': (

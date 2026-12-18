@@ -22,7 +22,7 @@ from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from . import calidad, catalogo, chat_plan, entreno_chat, estadisticas, mapa, tecnica
+from . import calidad, catalogo, chat_plan, entreno_chat, estadisticas, mapa, tabla_alimentos, tecnica
 from .limites import contar_uso
 from .ejercicios import resolver_catalogo
 from .rutinas import foto_rutina
@@ -1214,6 +1214,14 @@ def _respuesta_error_groq(e, ocupado='Bruce está atendiendo muchas fotos.'):
     return Response({'error': 'Bruce no pudo responder ahora. Intenta de nuevo.'}, status=status.HTTP_502_BAD_GATEWAY)
 
 
+def _con_tabla(a):
+    """El alimento con los nutrientes de la tabla, si trae una clave y gramos válidos."""
+    calculo = tabla_alimentos.calcular(a.get('ref'), a.get('gramos'))
+    if calculo is None:
+        return {**a, 'ref': None, 'de_tabla': False}
+    return {**a, **calculo, 'de_tabla': True}
+
+
 def _sumar_alimentos(data):
     """El modelo da macros por alimento; el total lo calcula el servidor.
 
@@ -1227,6 +1235,9 @@ def _sumar_alimentos(data):
             return 0.0
 
     alimentos = [a for a in (data.get('alimentos') or []) if isinstance(a, dict)]
+    # Lo que tiene clave en la tabla se calcula aquí con sus gramos: de Bruce solo
+    # queda el peso. El sodio sí es suyo (depende de la sal de la preparación)
+    alimentos = [_con_tabla(a) for a in alimentos[:20]]
     if data.get('es_comida') is False or not alimentos:
         return {
             'es_comida': False,
@@ -1258,8 +1269,9 @@ def _sumar_alimentos(data):
         'grasas':      grasas,
         'confianza':   confianza,
         'descripcion': str(data.get('descripcion') or data.get('observacion') or '')[:300],
-        'fuente':      'estimacion',
-        'alimentos':   [calidad.limpiar_alimento(a) for a in alimentos[:20]],
+        # "tabla" solo si TODO salió de la tabla; si algo lo estimó Bruce, es estimación
+        'fuente':      'tabla' if all(a.get('de_tabla') for a in alimentos) else 'estimacion',
+        'alimentos':   [calidad.limpiar_alimento(a) for a in alimentos],
     }
 
 
@@ -1269,7 +1281,7 @@ _FORMATO_ANALISIS = """Responde únicamente con un objeto JSON compacto (en una 
   "es_comida": true,
   "nombre": "nombre corto en español de Colombia",
   "alimentos": [
-    {"nombre": "...", "cantidad": "unidades o porción", "gramos": 0, "calorias": 0, "proteina": 0.0, "carbos": 0.0, "grasas": 0.0,
+    {"nombre": "...", "ref": "clave de la tabla o null", "cantidad": "unidades o porción", "gramos": 0, "calorias": 0, "proteina": 0.0, "carbos": 0.0, "grasas": 0.0,
      "fibra": 0.0, "azucar": 0.0, "sodio": 0, "grasa_sat": 0.0, "frutas_verduras": 0.0, "procesamiento": 1}
   ],
   "confianza": "alta | media | baja",
@@ -1283,6 +1295,9 @@ Por cada alimento, además de los macros:
 - grasa_sat: gramos de grasa saturada.
 - frutas_verduras: porciones de fruta o verdura (1 porción ≈ 80 g). Papa, yuca, plátano y arepa NO cuentan; fríjoles o lentejas cuentan máximo 1. Jugo colado máximo 1.
 - procesamiento: 1 = natural o poco procesado (fruta, verdura, huevo, carne, arroz, preparación casera); 2 = procesado (pan de panadería, queso, conservas, carne curada artesanal); 3 = ultraprocesado (gaseosa, paquetes, galletas, embutidos como chorizo, salchicha, salchichón, mortadela o jamón, nuggets, cereales azucarados, salsas industriales, comida rápida). El chicharrón casero es 2.
+
+TABLA DE REFERENCIA. Para cada alimento pon en "ref" la clave de esta lista que corresponda a ese alimento TAL COMO ESTÁ PREPARADO, y en "gramos" el peso de esa porción ya preparada: con eso el servidor calcula sus nutrientes con valores del USDA. Usa null si ninguna clave corresponde bien (un guiso con caldo, una sopa, un plato de restaurante, una salsa, un producto de paquete); no fuerces una parecida. Si algo se ve frito o con aceite o mantequilla y su clave no la incluye, agrega la grasa como otro alimento (ref "aceite": 1 cucharada ≈ 14 g; lo que absorbe una porción frita ≈ 5-10 g). Da igual tus propios macros por alimento.
+""" + tabla_alimentos.LISTA_PROMPT + """
 
 Confianza: "alta" si se reconoce sin duda; "media" si se reconoce pero la preparación, los ingredientes o la porción son inciertos; "baja" si la foto es borrosa, oscura o ambigua."""
 
@@ -1312,7 +1327,7 @@ def _porciones_previas(anterior):
     if not isinstance(anterior, dict):
         return None
     alimentos = [
-        {k: a.get(k) for k in ('nombre', 'cantidad', 'gramos') if a.get(k) not in (None, '')}
+        {k: a.get(k) for k in ('nombre', 'ref', 'cantidad', 'gramos') if a.get(k) not in (None, '')}
         for a in (anterior.get('alimentos') or [])[:12] if isinstance(a, dict)
     ]
     alimentos = [a for a in alimentos if a]
