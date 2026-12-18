@@ -3,7 +3,7 @@ import {
   IconCamera, IconTrash, IconX, IconCheck, IconChevronLeft,
   IconSearch, IconFlame, IconPencil, IconPackage, IconWorld, IconRefresh,
   IconDroplet, IconBottle, IconArrowBackUp, IconToolsKitchen2, IconChevronRight,
-  IconBowl, IconPlus, IconMinus, IconShieldCheck,
+  IconBowl, IconPlus, IconMinus, IconShieldCheck, IconTable,
 } from '@tabler/icons-react'
 import {
   getComidas, agregarComida, eliminarComida, analizarFoto,
@@ -50,6 +50,27 @@ const soloMacros = (x) => ({
 const FUENTES = {
   etiqueta:   { Icon: IconPackage,     tint: 'var(--blue)',  texto: 'Datos de la etiqueta' },
   verificado: { Icon: IconShieldCheck, tint: 'var(--green)', texto: 'Verificado con ICBF o USDA' },
+  tabla:      { Icon: IconTable,       tint: 'var(--cyan)',  texto: 'Calculado con tabla USDA' },
+}
+
+// Qué vio Bruce en la foto y cuánto pesa cada cosa. Lo que tiene la tabla se
+// calculó con sus gramos; corregir el peso es lo que más afina el resultado
+function IngredientesFoto({ alimentos }) {
+  if (!alimentos?.length) return null
+  return (
+    <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: '6px' }}>
+      {alimentos.map((a, i) => (
+        <li key={i} style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '14px' }}>
+          <span style={{ width: '14px', display: 'inline-flex', flexShrink: 0 }}>
+            {a.de_tabla && <SelloFuente fuente='tabla' size={14} />}
+          </span>
+          <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{a.nombre}</span>
+          {a.gramos ? <span className='nf-num nf-caption'>{Math.round(a.gramos)} g</span> : null}
+          <span className='nf-num nf-caption' style={{ minWidth: '52px', textAlign: 'right' }}>{Math.round(a.calorias)} kcal</span>
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function SelloFuente({ fuente, size = 14 }) {
@@ -311,6 +332,9 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
 
           <div style={{ display: 'flex', gap: '6px', marginBottom: '14px', flexWrap: 'wrap' }}>
             <span className='nf-badge' style={{ '--tint': col }}>Confianza {resultadoLocal.confianza}</span>
+            {resultadoLocal.fuente === 'tabla' && (
+              <span className='nf-badge' style={{ '--tint': 'var(--cyan)' }}><IconTable size={12} /> Con tabla USDA</span>
+            )}
             {resultadoLocal.fuente === 'etiqueta' && (
               <span className='nf-badge' style={{ '--tint': 'var(--blue)' }}><IconPackage size={12} /> Etiqueta</span>
             )}
@@ -352,6 +376,7 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
                 <MacroResumen kcal={resultadoLocal.calorias} p={resultadoLocal.proteina} c={resultadoLocal.carbos} g={resultadoLocal.grasas} />
               </div>
               <NutrientesFila datos={resultadoLocal} />
+              {modo !== 'etiqueta' && <IngredientesFoto alimentos={resultadoLocal.alimentos} />}
             </>
           )}
 

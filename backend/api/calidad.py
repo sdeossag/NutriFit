@@ -58,6 +58,8 @@ def limpiar_alimento(a):
     """Un alimento de la foto con solo los campos esperados y números sanos."""
     return {
         'nombre':   str(a.get('nombre') or '')[:120],
+        'ref':      a.get('ref') if a.get('de_tabla') else None,
+        'de_tabla': bool(a.get('de_tabla')),
         'cantidad': str(a.get('cantidad') or '')[:80],
         'gramos':   _num(a.get('gramos'), 5000, 0),
         'calorias': _num(a.get('calorias'), 5000, 0) or 0,

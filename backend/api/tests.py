@@ -2596,3 +2596,55 @@ class FuenteDatosTests(Base):
             'nombre': 'Alita frita', 'calorias': 130, 'proteina': 13, 'carbos': 5, 'grasas': 18})
         self.assertTrue(res.get('ok'), res)
         self.assertEqual(accion['calorias'], 234)
+
+
+class FotoConTablaTests(Base):
+    """En las fotos, lo que está en la tabla se calcula en el servidor con los gramos."""
+
+    def test_la_tabla_calcula_con_los_gramos_y_no_con_lo_que_dice_bruce(self):
+        from .views import _sumar_alimentos
+        r = _sumar_alimentos({'nombre': 'Pollo con papas', 'alimentos': [
+            {'nombre': 'Pechuga', 'ref': 'pollo_pechuga_plancha', 'gramos': 200,
+             'calorias': 999, 'proteina': 1, 'carbos': 0, 'grasas': 0, 'sodio': 400},
+            {'nombre': 'Papas', 'ref': 'papa_air_fryer', 'gramos': 150,
+             'calorias': 50, 'proteina': 0, 'carbos': 5, 'grasas': 0},
+        ]})
+        self.assertEqual(r['fuente'], 'tabla')
+        # 200 g de pechuga: 302 kcal y 61 g de proteína; 150 g de papa: 180 kcal
+        self.assertEqual((r['calorias'], r['proteina']), (482, 65.7))
+        self.assertEqual(r['sodio'], 400)   # el sodio de la preparación lo pone Bruce
+        self.assertTrue(all(a['de_tabla'] for a in r['alimentos']))
+
+    def test_si_algo_no_esta_en_la_tabla_queda_como_estimacion(self):
+        from .views import _sumar_alimentos
+        r = _sumar_alimentos({'alimentos': [
+            {'nombre': 'Arroz', 'ref': 'arroz_blanco', 'gramos': 100, 'calorias': 0, 'proteina': 0, 'carbos': 0, 'grasas': 0},
+            {'nombre': 'Sancocho', 'ref': None, 'gramos': 350, 'calorias': 280, 'proteina': 25, 'carbos': 25, 'grasas': 8},
+        ]})
+        self.assertEqual(r['fuente'], 'estimacion')
+        self.assertEqual(r['calorias'], 130 + 280)   # el sancocho, con lo que dijo Bruce
+        self.assertEqual([a['de_tabla'] for a in r['alimentos']], [True, False])
+
+    def test_una_clave_inventada_o_sin_gramos_no_cuenta(self):
+        from .views import _sumar_alimentos
+        r = _sumar_alimentos({'alimentos': [
+            {'nombre': 'X', 'ref': 'unicornio', 'gramos': 100, 'calorias': 100, 'proteina': 5, 'carbos': 15, 'grasas': 2},
+            {'nombre': 'Y', 'ref': 'banano', 'gramos': 0, 'calorias': 100, 'proteina': 1, 'carbos': 23, 'grasas': 0.3},
+        ]})
+        self.assertEqual(r['fuente'], 'estimacion')
+        self.assertEqual([a['ref'] for a in r['alimentos']], [None, None])
+
+    def test_el_prompt_le_muestra_la_tabla_a_bruce(self):
+        from .views import _PROMPT_FOTO
+        self.assertIn('pollo_pechuga_plancha: Pechuga de pollo', _PROMPT_FOTO)
+
+    def test_la_tabla_cuadra_consigo_misma(self):
+        from .tabla_alimentos import TABLA
+        for clave, d in TABLA.items():
+            esperado = 4 * d['proteina'] + 4 * d['carbos'] + 9 * d['grasas']
+            self.assertLessEqual(abs(d['calorias'] - esperado), max(0.15 * esperado, 10), clave)
+
+    def test_se_guarda_en_la_alacena_como_tabla(self):
+        r = self.api.post('/api/alacena/', {'nombre': 'Pollo', 'calorias': 302, 'proteina': 61, 'carbos': 0,
+                                            'grasas': 6.4, 'fuente': 'tabla'}, format='json')
+        self.assertEqual(r.data['fuente'], 'tabla')
