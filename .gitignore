@@ -4,3 +4,11 @@
 backend/.env
 # Resultados locales de la evaluación de Bruce
 backend/evals_resultados/
+backups/
+
+# Datos locales y archivos generados
+venv/
+__pycache__/
+*.pyc
+*.sqlite3
+*.dump
