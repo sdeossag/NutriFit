@@ -13,10 +13,12 @@ import {
 import { toast } from '../lib/toast'
 import Sheet, { SheetHeader } from '../components/Sheet'
 import PlanBruce from '../components/PlanBruce'
+import Cantidad, { BotonPaso } from '../components/Cantidad'
 import { haptic, useEntrada } from '../lib/motion'
 import { fotoABase64 } from '../lib/imagen'
 import bruceFace from '../assets/bruce-face.webp'
 import { limpiarNumero } from '../lib/numeros'
+import { fmtPorcion, pesoPorcion, siguientePaso } from '../lib/cantidad'
 
 const hoyISO = () => new Date().toLocaleDateString('en-CA')
 const colorConfianza = { alta: 'var(--green)', media: 'var(--orange)', baja: 'var(--red)' }
@@ -105,8 +107,6 @@ const aNumero = (v, decimales = 1) => {
 // Campo opcional: vacío = sin dato (null), no 0
 const aOpcional = (v, decimales = 1) => (String(v ?? '').trim() === '' ? null : aNumero(v, decimales))
 const aTexto = (v) => (v == null ? '' : String(v))
-// 0.5 → "½", 1.5 → "1½"
-const fmtPorcion = (n) => (n % 1 === 0 ? String(n) : n % 1 === 0.5 ? `${Math.floor(n) || ''}½` : String(+n.toFixed(2)))
 
 const CAMPOS_MACROS = [
   { key: 'calorias', label: 'Calorías', unit: 'kcal', mode: 'numeric' },
@@ -439,41 +439,31 @@ function ResultadoIA({ resultado, onConfirmar, onDescartar, modo, guardando }) {
 
 // ── Selector de porciones ─────────────────────────────────────────────────
 function SelectorPorciones({ alimento, onConfirmar, guardando }) {
-  const [porciones, setPorciones] = useState(1)
-  const opciones = [0.5, 1, 1.5, 2, 2.5, 3]
+  const [porciones, setPorciones] = useState(1)   // null = lo escrito no sirve
+  const peso = useMemo(() => pesoPorcion(alimento), [alimento])
   const arriba = useDesdeArriba()
 
-  const cal = Math.round(alimento.calorias * porciones)
-  const pro = +(alimento.proteina * porciones).toFixed(1)
-  const car = +(alimento.carbos   * porciones).toFixed(1)
-  const gra = +(alimento.grasas   * porciones).toFixed(1)
-
+  const n = porciones ?? 0
   return (
-    <div ref={arriba} style={{ padding: '4px 16px 16px' }}>
-      <p className='nf-title-2' style={{ marginBottom: '2px' }}>{alimento.nombre}</p>
-      {alimento.descripcion && <p className='nf-subhead' style={{ marginBottom: '20px' }}>{alimento.descripcion}</p>}
-
-      <h3 className='nf-section-label' style={{ marginTop: '8px' }}>Porciones</h3>
-      <div role='radiogroup' aria-label='Porciones' style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: '6px', marginBottom: '20px' }}>
-        {opciones.map(op => (
-          <button
-            key={op}
-            role='radio'
-            aria-checked={porciones === op}
-            className='nf-chip nf-num'
-            onClick={() => setPorciones(op)}
-            style={{ justifyContent: 'center', padding: 0, minHeight: '44px', borderRadius: '12px' }}
-          >
-            {op}×
-          </button>
-        ))}
+    <div ref={arriba} style={{ padding: '4px 16px calc(var(--safe-bottom) + 16px)' }}>
+      <div style={{ textAlign: 'center', marginBottom: '24px' }}>
+        <p className='nf-title-2' style={{ textWrap: 'balance' }}>{alimento.nombre}</p>
+        {alimento.descripcion && <p className='nf-subhead' style={{ marginTop: '2px', textWrap: 'balance' }}>{alimento.descripcion}</p>}
       </div>
 
-      <div className='nf-card' style={{ padding: '16px 8px', marginBottom: '16px', background: 'rgba(74,222,128,0.06)' }}>
-        <MacroResumen kcal={cal} p={pro} c={car} g={gra} grande />
+      <Cantidad peso={peso} porciones={porciones} onCambio={setPorciones} />
+
+      <div className='nf-card' style={{ padding: '16px 8px', margin: '24px 0 16px', background: 'var(--surface-3)' }}>
+        <MacroResumen
+          kcal={Math.round(alimento.calorias * n)}
+          p={+(alimento.proteina * n).toFixed(1)}
+          c={+(alimento.carbos * n).toFixed(1)}
+          g={+(alimento.grasas * n).toFixed(1)}
+          grande
+        />
       </div>
 
-      <button onClick={() => onConfirmar(porciones)} disabled={guardando} className='nf-btn nf-btn--primary nf-btn--lg nf-btn--block'>
+      <button onClick={() => onConfirmar(porciones)} disabled={guardando || porciones == null} className='nf-btn nf-btn--primary nf-btn--lg nf-btn--block'>
         <IconCheck size={19} /> {guardando ? 'Agregando…' : 'Agregar al día'}
       </button>
     </div>
@@ -528,9 +518,12 @@ function ArmarPlato({ inicial, alacena, onGuardar, guardando }) {
 
   const agregar = (a) => { haptic(6); setItems(prev => [...prev, { alimento: a.id, porciones: 1 }]) }
   const quitar  = (id) => { haptic(6); setItems(prev => prev.filter(i => i.alimento !== id)) }
-  const cambiar = (id, delta) => setItems(prev => prev.map(i =>
-    i.alimento === id ? { ...i, porciones: Math.min(10, Math.max(0.5, i.porciones + delta)) } : i
-  ))
+  const cambiar = (id, sentido) => {
+    haptic(4)
+    setItems(prev => prev.map(i =>
+      i.alimento === id ? { ...i, porciones: siguientePaso(i.porciones, 0.25, sentido, 0.25, 10) } : i
+    ))
+  }
 
   const listo = nombre.trim() && elegidos.length > 0
 
@@ -567,21 +560,21 @@ function ArmarPlato({ inicial, alacena, onGuardar, guardando }) {
                     <span className='nf-caption nf-num'>{Math.round(a.calorias * i.porciones)} kcal</span>
                   </span>
                   <span style={{ display: 'inline-flex', alignItems: 'center' }}>
-                    {i.porciones <= 0.5 ? (
-                      <button onClick={() => quitar(i.alimento)} className='nf-icon-btn nf-icon-btn--sm' aria-label={`Quitar ${a.nombre}`} style={{ color: 'var(--red)' }}>
+                    {i.porciones <= 0.25 ? (
+                      <button key='quitar' onClick={() => quitar(i.alimento)} className='nf-icon-btn nf-icon-btn--sm nf-toque-44' aria-label={`Quitar ${a.nombre}`} style={{ color: 'var(--red)' }}>
                         <IconTrash size={17} />
                       </button>
                     ) : (
-                      <button onClick={() => cambiar(i.alimento, -0.5)} className='nf-icon-btn nf-icon-btn--sm' aria-label={`Menos ${a.nombre}`}>
+                      <BotonPaso key='menos' onPaso={() => cambiar(i.alimento, -1)} className='nf-icon-btn nf-icon-btn--sm nf-toque-44' aria-label={`Menos ${a.nombre}`}>
                         <IconMinus size={17} />
-                      </button>
+                      </BotonPaso>
                     )}
-                    <span className='nf-num' aria-live='polite' style={{ minWidth: '34px', textAlign: 'center', fontSize: '15px', fontWeight: 700 }}>
+                    <span className='nf-num' aria-live='polite' style={{ minWidth: '40px', textAlign: 'center', fontSize: '15px', fontWeight: 700 }}>
                       {fmtPorcion(i.porciones)}×
                     </span>
-                    <button onClick={() => cambiar(i.alimento, 0.5)} disabled={i.porciones >= 10} className='nf-icon-btn nf-icon-btn--sm' aria-label={`Más ${a.nombre}`}>
+                    <BotonPaso onPaso={() => cambiar(i.alimento, 1)} disabled={i.porciones >= 10} className='nf-icon-btn nf-icon-btn--sm nf-toque-44' aria-label={`Más ${a.nombre}`}>
                       <IconPlus size={17} />
-                    </button>
+                    </BotonPaso>
                   </span>
                 </li>
               )

@@ -4,7 +4,7 @@
 // Los datos ({ musculos, cardio, aportes }) los calcula GymScreen con
 // seriesPorMusculo() a partir de lo marcado: se pintan al instante, sin esperar
 // al servidor.
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { IconChevronRight } from '@tabler/icons-react'
 import Sheet, { SheetHeader } from './Sheet'
 import CuerpoMuscular from './CuerpoMuscular'
@@ -139,7 +139,24 @@ function FilaMusculo({ clave, nombre, series, aportes, abierta, onTocar }) {
 
 export function MapaSheet({ open, onClose, datos, titulo, sexo, catalogo }) {
   const [elegido, setElegido] = useState(null)
+  // Elegido desde la figura: debajo queda solo su ficha, sin tener que buscarla en la lista
+  const [solo, setSolo] = useState(false)
+  const fichaRef = useRef(null)
+  const limpiar = () => { setElegido(null); setSolo(false) }
+  const cerrar = () => { limpiar(); onClose() }
   const tocar = (clave) => { haptic(4); setElegido(prev => (prev === clave ? null : clave)) }
+  const tocarFigura = (clave) => {
+    haptic(4)
+    if (solo && elegido === clave) limpiar()
+    else { setElegido(clave); setSolo(true) }
+  }
+  const ficha = solo ? catalogo?.musculos.find(m => m.id === elegido) : null
+
+  // En pantallas bajas la ficha puede quedar cortada: se acerca lo justo
+  useEffect(() => {
+    if (solo) fichaRef.current?.scrollIntoView({ block: 'nearest' })
+  }, [solo, elegido])
+
   const grupos = []
   for (const m of catalogo?.musculos ?? []) {
     const g = grupos.find(x => x.nombre === m.grupo)
@@ -150,22 +167,40 @@ export function MapaSheet({ open, onClose, datos, titulo, sexo, catalogo }) {
   return (
     <Sheet
       open={open}
-      onClose={() => { setElegido(null); onClose() }}
+      onClose={cerrar}
       large
       label='Mapa muscular'
-      header={<SheetHeader title='Mapa muscular' right={<button className='nf-btn nf-btn--plain' onClick={() => { setElegido(null); onClose() }}>Listo</button>} />}
+      header={<SheetHeader title='Mapa muscular' right={<button className='nf-btn nf-btn--plain' onClick={cerrar}>Listo</button>} />}
     >
       <div style={{ padding: '0 16px calc(var(--safe-bottom) + 32px)' }}>
         <p className='nf-footnote' style={{ textAlign: 'center', margin: '0 0 16px' }}>{titulo}</p>
-        <CuerpoMuscular valores={datos.musculos} alto={270} gap={16} sexo={sexo} etiquetas seleccionado={elegido} onMusculo={tocar} />
-        <Leyenda />
-        {datos.cardio > 0 && (
+        <CuerpoMuscular valores={datos.musculos} alto={270} gap={16} sexo={sexo} etiquetas seleccionado={elegido} onMusculo={tocarFigura} />
+        {ficha && (
+          <section ref={fichaRef} className='nf-reveal' aria-live='polite' style={{ marginTop: '18px' }}>
+            <h3 className='nf-section-label'>{ficha.grupo}</h3>
+            <div className='nf-card' style={{ overflow: 'hidden' }}>
+              <FilaMusculo
+                clave={ficha.id}
+                nombre={ficha.nombre}
+                series={datos.musculos[ficha.id] ?? 0}
+                aportes={datos.aportes[ficha.id]}
+                abierta
+                onTocar={() => tocarFigura(ficha.id)}
+              />
+            </div>
+            <button type='button' className='nf-btn nf-btn--plain nf-btn--block' style={{ marginTop: '8px' }} onClick={() => { haptic(4); limpiar() }}>
+              Ver todos los músculos
+            </button>
+          </section>
+        )}
+        {!ficha && <Leyenda />}
+        {!ficha && datos.cardio > 0 && (
           <p className='nf-caption' style={{ textAlign: 'center', marginTop: '6px' }}>
             Además, cardio {datos.cardio} {datos.cardio === 1 ? 'vez' : 'veces'}
           </p>
         )}
 
-        {grupos.map(g => (
+        {!ficha && grupos.map(g => (
           <section key={g.nombre} style={{ marginTop: '20px' }}>
             <h3 className='nf-section-label'>{g.nombre}</h3>
             <div className='nf-card' style={{ overflow: 'hidden' }}>
